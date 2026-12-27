@@ -89,6 +89,32 @@ button:disabled{opacity:.45;cursor:default}
 .fix .where{font-size:12px;color:var(--dim)}
 
 .viewer canvas{display:block;width:100%;background:#000;border-radius:10px}
+.sum .k{margin-bottom:4px}
+.sum .big{font-size:46px;font-weight:700;line-height:1;font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+.sum .big span{font-size:18px;font-weight:600;margin-left:2px}
+.sum .k{font-size:14px;color:var(--dim)}
+.first{margin-top:12px;padding:10px 12px;border-radius:10px;background:var(--accent-weak);border:1px solid var(--line)}
+.first .k{font-size:12px;color:var(--dim)}
+.first b{display:block;font-size:16px;line-height:1.4}
+.meters{margin-top:14px}
+.m{padding:9px 0;border-top:1px solid var(--line)}
+.m .mh{display:flex;align-items:baseline;gap:8px}
+.m .mh b{font-size:15px}
+.m .mh b{flex:1}
+.m .mk{font-size:12px;color:var(--dim);margin-top:1px}
+.m .mv{font-size:15px;font-weight:700;font-variant-numeric:tabular-nums;min-width:28px;text-align:right}
+.chip{font-size:12px;font-weight:600;padding:1px 8px;border-radius:99px;white-space:nowrap}
+.chip.good{background:var(--accent-weak);color:var(--accent)}
+.chip.mid{background:var(--bar);color:var(--dim)}
+.chip.bad{background:var(--warn-weak);color:var(--warn)}
+.m .bar > i.mid{background:var(--dim)}
+.m .bar > i.bad{background:var(--warn)}
+.fix canvas{display:block;width:100%;border-radius:10px;background:#000;margin:8px 0 6px}
+.cmp{margin:8px 0 6px}
+.cmp .r{display:flex;align-items:center;gap:8px;font-size:13px;margin:4px 0}
+.cmp .r span{width:96px;flex:none;color:var(--dim)}
+.cmp .r .bar{flex:1;margin:0;height:10px}
+.cmp .r .bar > i.pro{background:var(--pro)}
 .legend{display:flex;gap:14px;font-size:13px;color:var(--dim);margin-top:8px;flex-wrap:wrap}
 .legend i{display:inline-block;width:12px;height:4px;border-radius:2px;vertical-align:middle;margin-right:5px}
 input[type=range]{width:100%;margin:10px 0 2px;accent-color:var(--accent)}
@@ -141,34 +167,29 @@ input[type=range]{width:100%;margin:10px 0 2px;accent-color:var(--accent)}
 
   <div id="result">
     <section class="card">
-      <h2>결과</h2>
-      <div class="scores">
-        <div class="score"><div class="k">정확도</div><div class="v" id="s-acc"></div><div class="s" id="s-acc-s"></div></div>
-        <div class="score"><div class="k">속도</div><div class="v" id="s-spd"></div><div class="s" id="s-spd-s"></div></div>
-        <div class="score"><div class="k">효율</div><div class="v" id="s-eff"></div><div class="s" id="s-eff-s"></div></div>
-        <div class="score"><div class="k">공 다루기</div><div class="v" id="s-ball"></div><div class="s" id="s-ball-s"></div></div>
-      </div>
+      <div class="sum"><div class="k">선수와 닮은 정도</div><div class="big"><b id="r-total"></b><span>점</span></div></div>
+      <div class="first"><div class="k" id="r-head-k"></div><b id="r-head"></b></div>
+      <div class="meters" id="meters"></div>
       <p class="note" id="r-note"></p>
     </section>
 
     <section class="card">
       <h2>고칠 점</h2>
+      <p class="hint">왼쪽이 선수, 오른쪽이 나예요. 같은 순간이고, 굵은 선이 고칠 곳이에요.</p>
       <div id="fixes"></div>
     </section>
 
     <section class="card viewer">
-      <h2>장면 비교</h2>
+      <h2>영상으로 비교</h2>
       <p class="hint">막대를 움직이면 두 영상이 같은 순간끼리 맞춰서 움직여요.</p>
-      <div class="row seg"><button data-mode="over" class="on">겹쳐 보기</button><button data-mode="side">나란히 보기</button></div>
+      <div class="row seg"><button data-mode="side" class="on">나란히 보기</button><button data-mode="over">겹쳐 보기</button><button id="lines">선 끄기</button></div>
       <canvas id="cv" style="margin-top:10px"></canvas>
-      <div class="legend"><span><i style="background:var(--accent)"></i>나</span><span><i style="background:var(--pro)"></i>선수</span><span><i style="background:#fff;outline:1px solid var(--line)"></i>공 (동그라미)</span></div>
       <input type="range" id="slider" min="0" max="0" value="0">
       <div class="row" style="margin-top:0"><button id="play">재생</button><span class="pos" id="pos"></span></div>
+      <p class="note" id="view-note"></p>
       <div class="row"><button id="swap">선수 왼발·오른발 바꿔 맞추기</button></div>
       <p class="note" id="swap-note"></p>
     </section>
-
-    <p class="note" style="padding:0 2px">공 터치 횟수는 공이 발에 닿은 뒤 움직임이 바뀌는 순간을 세는 것이라 한두 번 틀릴 수 있어요. 공이 발에 가려지면 덜 정확해요.</p>
   </div>
 </div>
 
@@ -628,19 +649,19 @@ function compare(forceSwap) {
   const slowest = slow.slice().sort((a, b) => b.r - a.r)[0];
 
   const fixes = [];
-  const add = (sev, title, body, k) => fixes.push({ sev, title, body, k, where: k >= 0 ? PHASE[phaseOf(path[k][0])] : '' });
+  const add = (sev, title, body, k, extra = {}) => fixes.push({ sev, title, body, k, where: k >= 0 ? PHASE[phaseOf(path[k][0])] : '', ...extra });
   const kd = mean(diff.knee), ld = mean(diff.lean), ad = mean(diff.arm), hd = mean(diff.head);
-  if (kd >= 8) add(kd / 8, '자세를 더 낮추세요', `선수보다 무릎을 ${Math.round(kd)}도 덜 굽히고 있어요. 무릎을 조금 더 굽혀 엉덩이를 내리면 방향을 바꿀 때 덜 흔들려요.`, peak(diff.knee, 1));
-  if (kd <= -12) add(-kd / 12, '무릎을 너무 많이 굽혀요', `선수보다 무릎을 ${Math.round(-kd)}도 더 굽히고 있어요. 너무 낮으면 첫발이 늦어져요.`, peak(diff.knee, -1));
-  if (ld <= -7) add(-ld / 7, '상체를 조금 더 앞으로', `선수보다 상체가 ${Math.round(-ld)}도 더 서 있어요. 가슴을 가는 쪽으로 조금 숙이면 공을 몸 가까이 둘 수 있어요.`, peak(diff.lean, -1));
-  if (ld >= 10) add(ld / 10, '상체가 너무 숙여져요', `선수보다 상체가 ${Math.round(ld)}도 더 숙여져 있어요. 가슴을 조금 들어야 앞이 보이고 균형이 잡혀요.`, peak(diff.lean, 1));
-  if (ad <= -12) add(-ad / 12, '팔을 더 벌려 균형을 잡으세요', `선수는 팔을 ${Math.round(-ad)}도 더 벌려 몸 균형을 잡아요. 팔을 옆으로 조금 벌려 보세요.`, peak(diff.arm, -1));
-  if (hd >= 12) add(hd / 12, '고개를 조금 드세요', `선수보다 고개가 ${Math.round(hd)}도 더 숙여져 있어요. 공은 눈 아래쪽으로 보면서 앞을 같이 보세요.`, peak(diff.head, 1));
-  if (bobR >= 1.3) add((bobR - 1) / 0.3, '몸이 위아래로 들썩여요', `선수보다 ${Math.round((bobR - 1) * 100)}% 더 들썩여요. 무릎을 굽힌 채 같은 높이로 움직이면 힘이 덜 들고 더 빨라져요.`, -1);
-  if (footR <= 0.75) add((1 - footR) / 0.25, '발을 더 빠르게 움직이세요', `발 움직임 빠르기가 선수의 ${Math.round(footR * 100)}%예요. 작은 터치로 발을 자주 움직여 보세요.`, -1);
+  if (kd >= 8) add(kd / 8, '자세를 더 낮추세요', `선수보다 무릎을 ${Math.round(kd)}도 덜 굽히고 있어요. 무릎을 조금 더 굽혀 엉덩이를 내리면 방향을 바꿀 때 덜 흔들려요.`, peak(diff.knee, 1), { part: 'knee' });
+  if (kd <= -12) add(-kd / 12, '무릎을 너무 많이 굽혀요', `선수보다 무릎을 ${Math.round(-kd)}도 더 굽히고 있어요. 너무 낮으면 첫발이 늦어져요.`, peak(diff.knee, -1), { part: 'knee' });
+  if (ld <= -7) add(-ld / 7, '상체를 조금 더 앞으로', `선수보다 상체가 ${Math.round(-ld)}도 더 서 있어요. 가슴을 가는 쪽으로 조금 숙이면 공을 몸 가까이 둘 수 있어요.`, peak(diff.lean, -1), { part: 'lean' });
+  if (ld >= 10) add(ld / 10, '상체가 너무 숙여져요', `선수보다 상체가 ${Math.round(ld)}도 더 숙여져 있어요. 가슴을 조금 들어야 앞이 보이고 균형이 잡혀요.`, peak(diff.lean, 1), { part: 'lean' });
+  if (ad <= -12) add(-ad / 12, '팔을 더 벌려 균형을 잡으세요', `선수는 팔을 ${Math.round(-ad)}도 더 벌려 몸 균형을 잡아요. 팔을 옆으로 조금 벌려 보세요.`, peak(diff.arm, -1), { part: 'arm' });
+  if (hd >= 12) add(hd / 12, '고개를 조금 드세요', `선수보다 고개가 ${Math.round(hd)}도 더 숙여져 있어요. 공은 눈 아래쪽으로 보면서 앞을 같이 보세요.`, peak(diff.head, 1), { part: 'head' });
+  if (bobR >= 1.3) add((bobR - 1) / 0.3, '몸이 위아래로 들썩여요', `선수보다 ${Math.round((bobR - 1) * 100)}% 더 들썩여요. 무릎을 굽힌 채 같은 높이로 움직이면 힘이 덜 들고 더 빨라져요.`, -1, { bars: [['선수', 1], [`나 (${bobR.toFixed(1)}배)`, bobR]], barsLabel: '몸이 위아래로 흔들린 정도' });
+  if (footR <= 0.75) add((1 - footR) / 0.25, '발을 더 빠르게 움직이세요', `발 움직임 빠르기가 선수의 ${Math.round(footR * 100)}%예요. 작은 터치로 발을 자주 움직여 보세요.`, -1, { bars: [['선수', 1], [`나 (${Math.round(footR * 100)}%)`, footR]], barsLabel: '발 움직임 빠르기' });
   if (totalR >= 1.2) {
     const extra = slowest.r > totalR * 1.25 ? ` 특히 ${PHASE[slowest.q]}에서 느려져요.` : '';
-    add((totalR - 1) / 0.2, '같은 동작에 시간이 더 걸려요', `선수는 ${proDur.toFixed(1)}초, 나는 ${meDur.toFixed(1)}초 걸렸어요.${extra} 동작이 정확해진 뒤에 조금씩 빠르게 해 보세요.`, slowest.r > totalR * 1.25 ? slowest.k : -1);
+    add((totalR - 1) / 0.2, '같은 동작에 시간이 더 걸려요', `선수는 ${proDur.toFixed(1)}초, 나는 ${meDur.toFixed(1)}초 걸렸어요.${extra} 동작이 정확해진 뒤에 조금씩 빠르게 해 보세요.`, slowest.r > totalR * 1.25 ? slowest.k : -1, { bars: [[`선수 ${proDur.toFixed(1)}초`, proDur], [`나 ${meDur.toFixed(1)}초`, meDur]], barsLabel: '걸린 시간 (짧을수록 빨라요)' });
   }
   // 공
   const ballOK = P.ballOK && M.ballOK;
@@ -649,11 +670,12 @@ function compare(forceSwap) {
     distR = (M.ballDist + 0.05) / (P.ballDist + 0.05);         // 0 에 가까운 값끼리 나눠서 튀지 않게
     ballScore = Math.round(clamp(100 / distR, 0, 100));
     const bdiff = along((i, j) => M.bd[j] - P.bd[i]);
-    if (distR >= 1.3) add((distR - 1) / 0.3, '공을 몸 가까이 두세요', `공이 선수보다 발에서 ${distR.toFixed(1)}배 멀리 떨어져요. 터치를 작게 해서 공이 발 가까이 붙어 있게 해 보세요.`, peak(bdiff.map(x => isFinite(x) ? x : 0), 1));
+    if (distR >= 1.3) add((distR - 1) / 0.3, '공을 몸 가까이 두세요', `공이 선수보다 발에서 ${distR.toFixed(1)}배 멀리 떨어져요. 터치를 작게 해서 공이 발 가까이 붙어 있게 해 보세요.`, peak(bdiff.map(x => isFinite(x) ? x : 0), 1), { part: 'ball' });
     const pt = P.touches.length, mt = M.touches.length;
-    if (pt - mt >= 2) add((pt - mt) / 2, '공을 더 자주 만지세요', `선수는 이 동작에서 공을 ${pt}번, 나는 ${mt}번 만졌어요. 작게 자주 만지면 공이 덜 멀어져요.`, -1);
+    if (pt - mt >= 2) add((pt - mt) / 2, '공을 더 자주 만지세요', `선수는 이 동작에서 공을 ${pt}번, 나는 ${mt}번 만졌어요. 작게 자주 만지면 공이 덜 멀어져요.`, -1, { bars: [[`선수 ${pt}번`, pt], [`나 ${mt}번`, mt]], barsLabel: '공을 만진 횟수' });
     const both = c => { const l = c.touches.filter(x => x.foot === 0).length, r = c.touches.length - l; return l > 0 && r > 0; };
-    if (both(P) && !both(M) && mt >= 2) add(1.05, '양발을 다 써 보세요', `선수는 이 동작에서 양발로 공을 만지는데, 나는 한 발로만 만졌어요.`, -1);
+    const feetTxt = c => { const l = c.touches.filter(x => x.foot === 0).length; return `왼발 ${l}번 · 오른발 ${c.touches.length - l}번`; };
+    if (both(P) && !both(M) && mt >= 2) add(1.05, '양발을 다 써 보세요', `선수는 이 동작에서 양발로 공을 만지는데(${feetTxt(P)}), 나는 한 발로만 만졌어요(${feetTxt(M)}).`, -1);
   }
   fixes.sort((a, b) => b.sev - a.sev);
 
@@ -662,39 +684,117 @@ function compare(forceSwap) {
     ball: { score: ballScore, distR, proFound: P.ballFound, meFound: M.ballFound, proTouch: P.touches.map(x => x.f), meTouch: M.touches.map(x => x.f), proDist: P.ballDist, meDist: M.ballDist } };
 }
 
+const grade = v => v >= 80 ? ['good', '좋아요'] : v >= 60 ? ['mid', '보통'] : ['bad', '고쳐요'];
+function meter(name, hint, v) {
+  if (v === null) return `<div class="m"><div class="mh"><b>${name}</b><span class="chip mid">못 봄</span></div><div class="mk">${hint}</div></div>`;
+  const [c, w] = grade(v);
+  return `<div class="m"><div class="mh"><b>${name}</b><span class="chip ${c}">${w}</span><span class="mv">${v}</span></div><div class="mk">${hint}</div><div class="bar"><i class="${c === 'good' ? '' : c}" style="width:${v}%"></i></div></div>`;
+}
 function renderResult() {
   const P = clips.pro, M = clips.me;
-  $('#s-acc').textContent = R.acc;
-  $('#s-acc-s').textContent = R.acc >= 80 ? '거의 같아요' : R.acc >= 60 ? '조금 달라요' : '많이 달라요';
-  $('#s-spd').textContent = Math.min(R.spd, 100);
-  $('#s-spd-s').textContent = `선수 ${R.proDur.toFixed(1)}초 · 나 ${R.meDur.toFixed(1)}초`;
-  $('#s-eff').textContent = R.eff;
-  $('#s-eff-s').textContent = R.bobR <= 1.1 ? '선수만큼 안정' : `흔들림 ${R.bobR.toFixed(1)}배`;
-  if (R.ballOK) {
-    $('#s-ball').textContent = R.ballScore;
-    $('#s-ball-s').textContent = `터치 선수 ${P.touches.length}번 · 나 ${M.touches.length}번`;
-  } else {
-    $('#s-ball').textContent = '-';
-    $('#s-ball-s').textContent = `${!P.ballOK ? '선수' : '내'} 영상에서 공을 못 찾았어요`;
-  }
+  const spd = Math.min(R.spd, 100);
+  const parts = [R.acc, spd, R.eff].concat(R.ballOK ? [R.ballScore] : []);
+  $('#r-total').textContent = Math.round(mean(parts));
+  $('#r-head-k').textContent = R.fixes.length ? '가장 먼저 고칠 점' : '결과';
+  $('#r-head').textContent = R.fixes.length ? R.fixes[0].title : '선수와 거의 비슷해요';
+  $('#meters').innerHTML =
+    meter('정확도', '몸 모양', R.acc) +
+    meter('속도', `선수 ${R.proDur.toFixed(1)}초 · 나 ${R.meDur.toFixed(1)}초`, spd) +
+    meter('효율', R.bobR <= 1.1 ? '몸 흔들림 선수만큼 적음' : `몸 흔들림 선수의 ${R.bobR.toFixed(1)}배`, R.eff) +
+    meter('공 다루기', R.ballOK ? `터치 선수 ${P.touches.length}번 · 나 ${M.touches.length}번` : `${!P.ballOK ? '선수' : '내'} 영상에서 공 못 찾음`, R.ballOK ? R.ballScore : null);
   const notes = [];
   if (R.acc < 50) notes.push('같은 동작인지, 찍은 방향이 같은지 확인해 주세요. 방향이 다르면 점수가 낮게 나와요.');
   if (P.legWarn || M.legWarn) notes.push(`${P.legWarn ? '선수' : '내'} 영상에서 다리가 잘 안 보여요. 무릎·발 쪽 결과는 덜 정확해요.`);
-  notes.push('정확도는 같은 순간의 몸 모양, 속도는 동작에 걸린 시간, 효율은 몸이 위아래로 덜 흔들리는 정도, 공 다루기는 공을 발 가까이 두는 정도예요.');
-  if (!R.ballOK) notes.push('공이 잘 보이게 찍으면 공 다루기도 볼 수 있어요.');
+  notes.push('정확도는 몸 모양, 속도는 걸린 시간, 효율은 몸이 덜 흔들리는 정도, 공 다루기는 공을 발에 붙이는 정도예요.');
+  if (R.ballOK) notes.push('터치 횟수는 한두 번 틀릴 수 있어요.');
   $('#r-note').textContent = notes.join(' ');
-  $('#fixes').innerHTML = R.fixes.length ? R.fixes.map((f, n) => `<div class="fix"><b>${f.title}</b><p>${f.body}</p>${f.k >= 0 ? `<div class="row" style="margin-top:0"><button data-k="${f.k}">그 장면 보기</button><span class="where">${f.where}</span></div>` : ''}</div>`).join('')
+  $('#fixes').innerHTML = R.fixes.length ? R.fixes.map((f, n) => {
+    let vis = '';
+    if (f.part && f.k >= 0) vis = `<canvas data-snap="${n}"></canvas>`;
+    else if (f.bars) {
+      const mx = Math.max(...f.bars.map(x => x[1])) || 1;
+      vis = `<div class="cmp"><div class="hint" style="margin:0 0 2px">${f.barsLabel}</div>` + f.bars.map((x, m) => `<div class="r"><span>${x[0]}</span><div class="bar"><i class="${m ? '' : 'pro'}" style="width:${Math.max(3, x[1] / mx * 100)}%"></i></div></div>`).join('') + '</div>';
+    }
+    const btn = f.k >= 0 ? `<div class="row" style="margin-top:0"><button data-k="${f.k}">영상으로 보기</button><span class="where">${f.where}</span></div>` : '';
+    return `<div class="fix"><b>${n + 1}. ${f.title}</b>${vis}<p>${f.body}</p>${btn}</div>`;
+  }).join('')
     : '<div class="fix"><b>선수와 거의 비슷해요</b><p>몸 모양과 빠르기가 선수와 가까워요. 같은 자세를 지키면서 조금씩 빠르게 해 보세요.</p></div>';
   $('#swap-note').textContent = swapped ? '선수가 반대 발로 한 동작이라 왼발·오른발을 바꿔서 맞췄어요.' : '';
   $('#swap').textContent = swapped ? '왼발·오른발 원래대로 맞추기' : '선수 왼발·오른발 바꿔 맞추기';
+  $('#view-note').textContent = P.dir !== M.dir ? '선수 영상은 나와 같은 쪽을 보게 좌우를 뒤집어 보여 줘요.' : '';
   const s = $('#slider'); s.max = R.path.length - 1; s.value = 0;
   $('#result').classList.add('on');
   sizeCanvas(); renderAt(0);
+  document.querySelectorAll('canvas[data-snap]').forEach(c => snap(c, R.fixes[+c.dataset.snap]));
+}
+
+/* ---------- 고칠 점 그림: 같은 순간의 선수(왼쪽)와 나(오른쪽), 고칠 곳만 굵게 ---------- */
+let vidLock = Promise.resolve();
+function withVideos(fn) { const p = vidLock.then(fn); vidLock = p.catch(() => {}); return p; }
+const nearestPose = (c, f) => { for (let d = 0; d < c.n; d++) for (const g of [f - d, f + d]) if (c.sel[g]) return g; return -1; };
+function snap(canvas, fix) {
+  const P = clips.pro, M = clips.me, [i, j] = R.path[fix.k];
+  const w = canvas.clientWidth || 340, dpr = Math.min(devicePixelRatio || 1, 2), h = w * 0.68;
+  canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr); canvas.style.height = h + 'px';
+  const g = canvas.getContext('2d');
+  return withVideos(async () => {
+    await Promise.all([seek(P.v, P.start + i * P.dt), seek(M.v, M.start + j * M.dt)]);
+    const W = canvas.width, H = canvas.height, half = W / 2, gap = Math.max(2, W / 200);
+    g.fillStyle = '#000'; g.fillRect(0, 0, W, H);
+    [[P, i, css('--pro'), '선수', P.dir !== M.dir], [M, j, css('--accent'), '나', false]].forEach(([c, f0, col, label, flip], n) => {
+      const f = nearestPose(c, f0); if (f < 0) return;
+      const p = c.sel[f], vis = p.filter(q => q[2] > 0.3);
+      const pts = (vis.length > 8 ? vis : p).map(q => [q[0], q[1]]);
+      if (fix.part === 'ball' && c.ball && c.ball[f0]) pts.push([c.ball[f0].x, c.ball[f0].y]);
+      let x0 = Math.min(...pts.map(q => q[0])), x1 = Math.max(...pts.map(q => q[0])), y0 = Math.min(...pts.map(q => q[1])), y1 = Math.max(...pts.map(q => q[1]));
+      const pad = Math.max(x1 - x0, y1 - y0) * 0.18; x0 -= pad; x1 += pad; y0 -= pad; y1 += pad;
+      // 칸 모양에 맞게 넓힌다
+      const bw = half - gap, ar = H / bw;
+      if ((y1 - y0) / (x1 - x0) > ar) { const nw = (y1 - y0) / ar, cx = (x0 + x1) / 2; x0 = cx - nw / 2; x1 = cx + nw / 2; }
+      else { const nh = (x1 - x0) * ar, cy = (y0 + y1) / 2; y0 = cy - nh / 2; y1 = cy + nh / 2; }
+      const sc = bw / (x1 - x0), ox = n ? half + gap : 0;
+      g.save(); g.beginPath(); g.rect(ox, 0, bw, H); g.clip();
+      if (flip) { g.translate(ox + bw, 0); g.scale(-1, 1); g.drawImage(c.v, x0, y0, x1 - x0, y1 - y0, 0, 0, bw, H); }
+      else g.drawImage(c.v, x0, y0, x1 - x0, y1 - y0, ox, 0, bw, H);
+      g.restore();
+      const map = q => [flip ? ox + (x1 - q[0]) * sc : ox + (q[0] - x0) * sc, (q[1] - y0) * sc];
+      const lw = Math.max(2, W / 150);
+      // 몸 전체는 옅게
+      g.save(); g.beginPath(); g.rect(ox, 0, bw, H); g.clip();
+      g.strokeStyle = 'rgba(255,255,255,.55)'; g.lineWidth = lw * 0.6; g.lineCap = 'round';
+      for (const [a, b] of BONES) { const A = map(p[a]), B = map(p[b]); g.beginPath(); g.moveTo(...A); g.lineTo(...B); g.stroke(); }
+      // 고칠 곳은 굵게
+      g.strokeStyle = col; g.fillStyle = col; g.lineWidth = lw * 1.8;
+      const line = (...idx) => { g.beginPath(); idx.forEach((q, m) => { const A = Array.isArray(q) ? map(q) : map(p[q]); m ? g.lineTo(...A) : g.moveTo(...A); }); g.stroke(); };
+      const dot = q => { const A = Array.isArray(q) ? map(q) : map(p[q]); g.beginPath(); g.arc(A[0], A[1], lw * 1.6, 0, Math.PI * 2); g.fill(); };
+      const sm = mid(p, 11, 12), hm = mid(p, 23, 24);
+      if (fix.part === 'knee') { line(23, 25, 27); line(24, 26, 28); dot(25); dot(26); }
+      if (fix.part === 'arm') { line(11, 13, 15); line(12, 14, 16); }
+      if (fix.part === 'head') { line(sm, 0); dot(0); }
+      if (fix.part === 'lean') {
+        line(hm, sm); dot(sm);
+        g.setLineDash([lw * 1.5, lw * 1.5]); g.strokeStyle = 'rgba(255,255,255,.85)'; g.lineWidth = lw;
+        line(hm, [hm[0], hm[1] - dist(hm, sm)]); g.setLineDash([]);
+      }
+      if (fix.part === 'ball' && c.ball && c.ball[f0]) {
+        const b = c.ball[f0], ft = [0, 1].map(s => footPt(p, s)).sort((u, v) => dist(u, [b.x, b.y]) - dist(v, [b.x, b.y]))[0];
+        line(ft, [b.x, b.y]); const A = map([b.x, b.y]);
+        g.beginPath(); g.arc(A[0], A[1], Math.max(b.r * sc, lw * 3), 0, Math.PI * 2); g.stroke();
+      }
+      g.restore();
+      // 이름표
+      const fs = Math.max(12, W / 26);
+      g.font = `700 ${fs}px system-ui, sans-serif`;
+      const tw = g.measureText(label).width + fs;
+      g.fillStyle = col; g.fillRect(ox + lw * 2, lw * 2, tw, fs * 1.6);
+      g.fillStyle = '#000'; g.fillText(label, ox + lw * 2 + fs / 2, lw * 2 + fs * 1.15);
+    });
+  });
 }
 
 /* ---------- 장면 비교 그리기 ---------- */
 const BONES = [[11,12],[11,13],[13,15],[12,14],[14,16],[11,23],[12,24],[23,24],[23,25],[25,27],[24,26],[26,28],[27,31],[28,32],[27,29],[28,30],[29,31],[30,32]];
-let mode = 'over';
+let mode = 'side', showLines = true;
 const cv = $('#cv'), ctx = cv.getContext('2d');
 const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 function sizeCanvas() {
@@ -708,13 +808,13 @@ function sizeCanvas() {
 }
 function fit(vw, vh, x, y, w, h) { const s = Math.min(w / vw, h / vh); return { s, ox: x + (w - vw * s) / 2, oy: y + (h - vh * s) / 2 }; }
 function drawSkel(pts, map, color, width) {
-  if (!pts) return;
+  if (!pts || !showLines) return;
   ctx.strokeStyle = color; ctx.fillStyle = color; ctx.lineWidth = width; ctx.lineCap = 'round';
   for (const [a, b] of BONES) { const A = map(pts[a]), B = map(pts[b]); ctx.beginPath(); ctx.moveTo(A[0], A[1]); ctx.lineTo(B[0], B[1]); ctx.stroke(); }
   const n = map(pts[0]); ctx.beginPath(); ctx.arc(n[0], n[1], width * 1.6, 0, Math.PI * 2); ctx.fill();
 }
 function drawBall(b, map, scale, color, width) {
-  if (!b) return;
+  if (!b || !showLines) return;
   const c = map([b.x, b.y]);
   ctx.strokeStyle = color; ctx.lineWidth = width; ctx.setLineDash(b.fill ? [width * 1.5, width * 1.5] : []);
   ctx.beginPath(); ctx.arc(c[0], c[1], Math.max(b.r * scale, width * 3), 0, Math.PI * 2); ctx.stroke();
@@ -750,18 +850,21 @@ function draw(k) {
     drawSkel(mp, toScr, meC, lw);
     if (M.ballOK) drawBall(M.ball[j], toScr, f.s, '#fff', lw);
     let ty = lw * 3;
+    tag('나', lw * 3, ty, meC); ty += Math.max(12, W / 30) * 1.9;
+    if (showLines) { tag('선수 자세', lw * 3, ty, proC); ty += Math.max(12, W / 30) * 1.9; }
     if (isTouch(P, i)) { tag('선수 터치', lw * 3, ty, proC); ty += Math.max(12, W / 30) * 1.9; }
     if (isTouch(M, j)) tag('내 터치', lw * 3, ty, meC);
   } else {
     const side = M.H > M.W && P.H > P.W;
     const boxes = side ? [[0, 0, W / 2, H], [W / 2, 0, W / 2, H]] : [[0, 0, W, H / 2], [0, H / 2, W, H / 2]];
-    [[P, i, proC], [M, j, meC]].forEach(([c, idx, col], n) => {
+    [[P, i, proC, '선수', P.dir !== M.dir], [M, j, meC, '나', false]].forEach(([c, idx, col, label, flip], n) => {
       const f = fit(c.W, c.H, ...boxes[n]);
-      ctx.drawImage(c.v, f.ox, f.oy, c.W * f.s, c.H * f.s);
-      const map = q => [f.ox + q[0] * f.s, f.oy + q[1] * f.s];
+      if (flip) { ctx.save(); ctx.translate(f.ox + c.W * f.s, f.oy); ctx.scale(-1, 1); ctx.drawImage(c.v, 0, 0, c.W * f.s, c.H * f.s); ctx.restore(); }
+      else ctx.drawImage(c.v, f.ox, f.oy, c.W * f.s, c.H * f.s);
+      const map = q => [f.ox + (flip ? c.W - q[0] : q[0]) * f.s, f.oy + q[1] * f.s];
       drawSkel(c.sel[idx], map, col, lw * (side ? 0.7 : 1));
       if (c.ballOK) drawBall(c.ball[idx], map, f.s, '#fff', lw * (side ? 0.7 : 1));
-      if (isTouch(c, idx)) tag('터치', boxes[n][0] + lw * 3, boxes[n][1] + lw * 3, col);
+      tag(isTouch(c, idx) ? label + ' · 터치' : label, boxes[n][0] + lw * 3, boxes[n][1] + lw * 3, col);
     });
   }
   $('#pos').textContent = `동작 ${Math.round(k / Math.max(1, R.path.length - 1) * 100)}% · 선수 ${(i * P.dt).toFixed(2)}초 · 나 ${(j * M.dt).toFixed(2)}초`;
@@ -771,14 +874,20 @@ async function renderAt(k) {
   if (rBusy) { rPending = k; return; }
   rBusy = true;
   const [i, j] = R.path[k];
-  await Promise.all([seek(clips.pro.v, clips.pro.start + i * clips.pro.dt), seek(clips.me.v, clips.me.start + j * clips.me.dt)]);
-  draw(k);
+  await withVideos(async () => {
+    await Promise.all([seek(clips.pro.v, clips.pro.start + i * clips.pro.dt), seek(clips.me.v, clips.me.start + j * clips.me.dt)]);
+    draw(k);
+  });
   rBusy = false;
   if (rPending !== null) { const p = rPending; rPending = null; renderAt(p); }
 }
 $('#slider').addEventListener('input', e => { stopPlay(); renderAt(+e.target.value); });
-document.querySelectorAll('.seg button').forEach(b => b.addEventListener('click', () => {
-  mode = b.dataset.mode; document.querySelectorAll('.seg button').forEach(x => x.classList.toggle('on', x === b));
+$('#lines').addEventListener('click', () => {
+  showLines = !showLines; $('#lines').textContent = showLines ? '선 끄기' : '선 보기';
+  renderAt(+$('#slider').value);
+});
+document.querySelectorAll('.seg button[data-mode]').forEach(b => b.addEventListener('click', () => {
+  mode = b.dataset.mode; document.querySelectorAll('.seg button[data-mode]').forEach(x => x.classList.toggle('on', x === b));
   sizeCanvas(); renderAt(+$('#slider').value);
 }));
 $('#fixes').addEventListener('click', e => {
