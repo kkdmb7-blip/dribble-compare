@@ -169,7 +169,7 @@ details.gone summary{cursor:pointer}
       <p class="okmsg" id="save-done"></p>
     </div>
     <div id="src-lib" hidden>
-      <p class="hint">비교할 동작을 골라 주세요. 한 동작에 영상이 여러 개면, 내 동작과 가장 비슷한 영상과 비교해요.</p>
+      <p class="hint">비교할 동작을 골라 주세요. 한 동작에 영상이 여러 개면 평균 모양과 비교하고, 선수들끼리도 다른 만큼은 틀린 걸로 치지 않아요.</p>
       <div id="lib-list"></div>
     </div>
     <datalist id="moves"></datalist>
@@ -624,7 +624,11 @@ function computeSeries(c) {
 /* ---------- 같은 순간끼리 맞추기 (빠르기가 달라도 동작 순서대로 짝을 짓는다) ---------- */
 function frameCost(A, i, B, j) {
   let s = 0, w = 0;
-  FEAT.forEach((k, n) => { const d = Math.abs(A[k][i] - B[k][j]); if (isFinite(d)) { s += d * WEIGHT[n]; w += WEIGHT[n]; } });
+  FEAT.forEach((k, n) => {
+    let d = Math.abs(A[k][i] - B[k][j]);
+    if (A.tol) d = Math.max(0, d - A.tol[k][i]);   // 선수들끼리도 다른 만큼은 틀린 걸로 치지 않는다
+    if (isFinite(d)) { s += d * WEIGHT[n]; w += WEIGHT[n]; }
+  });
   return w ? s / w : 90;
 }
 function dtw(A, n, B, m) {
@@ -657,9 +661,11 @@ const PHASE = ['동작 시작 부분', '동작 앞부분', '동작 뒷부분', '
 let R = null, swapped = false;
 function compare(forceSwap) {
   const P = clips.pro, M = clips.me;
+  const G = P.group;   // 창고의 같은 동작 영상 여러 개를 평균 낸 것 (없으면 영상 하나)
   const run = sw => {
     P.norm = sw ? P.base.map(p => p && swapLR(p)) : P.base;
     computeSeries(P);
+    if (G) P.F = sw ? swapF(G.F) : G.F;
     return dtw(P.F, P.n, M.F, M.n);
   };
   let res;
@@ -670,21 +676,26 @@ function compare(forceSwap) {
     if (swapped) run(true);
   } else { swapped = forceSwap; res = run(swapped); }
   const { path, costs } = res;
-  const proDur = P.end - P.start, meDur = M.end - M.start;
+  const proDur = G ? mean(G.durs) : P.end - P.start, meDur = M.end - M.start, meDurE = band(meDur, G && G.durs);
+  const range = (arr, d, one) => { const lo = Math.min(...arr), hi = Math.max(...arr); return lo.toFixed(d) === hi.toFixed(d) ? one : `${lo.toFixed(d)}~${hi.toFixed(d)}`; };
+  const proDurTxt = G ? range(G.durs, 1, proDur.toFixed(1)) : proDur.toFixed(1);
   const along = f => path.map(([i, j]) => f(i, j));
   const sideMean = (F, a, b, i) => (F[a][i] + F[b][i]) / 2;
+  const tl = (k, i) => P.F.tol ? P.F.tol[k][i] : 0;
+  const shrink = (d, t) => Math.sign(d) * Math.max(0, Math.abs(d) - t);
   const diff = {
-    knee: along((i, j) => sideMean(M.F, 'kneeL', 'kneeR', j) - sideMean(P.F, 'kneeL', 'kneeR', i)),
-    lean: along((i, j) => M.F.lean[j] - P.F.lean[i]),
-    arm:  along((i, j) => sideMean(M.F, 'armL', 'armR', j) - sideMean(P.F, 'armL', 'armR', i)),
-    head: along((i, j) => M.F.head[j] - P.F.head[i]),
+    knee: along((i, j) => shrink(sideMean(M.F, 'kneeL', 'kneeR', j) - sideMean(P.F, 'kneeL', 'kneeR', i), (tl('kneeL', i) + tl('kneeR', i)) / 2)),
+    lean: along((i, j) => shrink(M.F.lean[j] - P.F.lean[i], tl('lean', i))),
+    arm:  along((i, j) => shrink(sideMean(M.F, 'armL', 'armR', j) - sideMean(P.F, 'armL', 'armR', i), (tl('armL', i) + tl('armR', i)) / 2)),
+    head: along((i, j) => shrink(M.F.head[j] - P.F.head[i], tl('head', i))),
   };
   const phaseOf = i => Math.min(3, Math.floor(i / P.n * 4));
   // 가장 차이가 큰 장면 (그 장면 보기 단추용)
   const peak = (arr, sign) => { const s = smooth(arr, 2); let k = 0; s.forEach((x, n) => { if (x * sign > s[k] * sign) k = n; }); return k; };
   const acc = Math.round(clamp(100 - (res.avg - 5) * 2.5, 0, 100));
-  const spd = Math.round(clamp(proDur / meDur * 100, 0, 200));
-  const bobR = M.bob / P.bob, footR = M.foot / P.foot;
+  const spd = Math.round(clamp(proDur / meDurE * 100, 0, 200));
+  const pBob = G ? mean(G.bobs) : P.bob, pFoot = G ? mean(G.foots) : P.foot;
+  const bobR = Math.max(band(M.bob, G && G.bobs), pBob * 0.01) / pBob, footR = Math.max(band(M.foot, G && G.foots), pFoot * 0.01) / pFoot;
   const eff = Math.round(clamp(100 / bobR, 0, 100));
 
   // 구간별로 어디서 느려지는지
@@ -693,7 +704,7 @@ function compare(forceSwap) {
     const pi = new Set(pf.map(x => x[0])).size, mj = new Set(pf.map(x => x[1])).size;
     return { q, r: (mj * M.dt) / Math.max(pi * P.dt, 1e-6), k: path.indexOf(pf[Math.floor(pf.length / 2)]) };
   });
-  const totalR = meDur / proDur;
+  const totalR = meDurE / proDur;
   const slowest = slow.slice().sort((a, b) => b.r - a.r)[0];
 
   const fixes = [];
@@ -709,26 +720,29 @@ function compare(forceSwap) {
   if (footR <= 0.75) add((1 - footR) / 0.25, '발을 더 빠르게 움직이세요', `발 움직임 빠르기가 선수의 ${Math.round(footR * 100)}%예요. 작은 터치로 발을 자주 움직여 보세요.`, -1, { bars: [['선수', 1], [`나 (${Math.round(footR * 100)}%)`, footR]], barsLabel: '발 움직임 빠르기' });
   if (totalR >= 1.2) {
     const extra = slowest.r > totalR * 1.25 ? ` 특히 ${PHASE[slowest.q]}에서 느려져요.` : '';
-    add((totalR - 1) / 0.2, '같은 동작에 시간이 더 걸려요', `선수는 ${proDur.toFixed(1)}초, 나는 ${meDur.toFixed(1)}초 걸렸어요.${extra} 동작이 정확해진 뒤에 조금씩 빠르게 해 보세요.`, slowest.r > totalR * 1.25 ? slowest.k : -1, { bars: [[`선수 ${proDur.toFixed(1)}초`, proDur], [`나 ${meDur.toFixed(1)}초`, meDur]], barsLabel: '걸린 시간 (짧을수록 빨라요)' });
+    add((totalR - 1) / 0.2, '같은 동작에 시간이 더 걸려요', `선수는 ${proDurTxt}초, 나는 ${meDur.toFixed(1)}초 걸렸어요.${extra} 동작이 정확해진 뒤에 조금씩 빠르게 해 보세요.`, slowest.r > totalR * 1.25 ? slowest.k : -1, { bars: [[`선수 ${proDurTxt}초`, proDur], [`나 ${meDur.toFixed(1)}초`, meDur]], barsLabel: '걸린 시간 (짧을수록 빨라요)' });
   }
   // 공
-  const ballOK = P.ballOK && M.ballOK;
+  const proBallOK = G ? G.ballOK : P.ballOK, ballOK = proBallOK && M.ballOK;
+  let ptTxt = String(P.touches.length);
   let ballScore = null, distR = NaN;
   if (ballOK) {
-    distR = (M.ballDist + 0.05) / (P.ballDist + 0.05);         // 0 에 가까운 값끼리 나눠서 튀지 않게
+    const pDist = G ? mean(G.dists) : P.ballDist;
+    distR = (Math.max(band(M.ballDist, G && G.dists), 0) + 0.05) / (pDist + 0.05);         // 0 에 가까운 값끼리 나눠서 튀지 않게
     ballScore = Math.round(clamp(100 / distR, 0, 100));
     const bdiff = along((i, j) => M.bd[j] - P.bd[i]);
     if (distR >= 1.3) add((distR - 1) / 0.3, '공을 몸 가까이 두세요', `공이 선수보다 발에서 ${distR.toFixed(1)}배 멀리 떨어져요. 터치를 작게 해서 공이 발 가까이 붙어 있게 해 보세요.`, peak(bdiff.map(x => isFinite(x) ? x : 0), 1), { part: 'ball' });
-    const pt = P.touches.length, mt = M.touches.length;
-    if (pt - mt >= 2) add((pt - mt) / 2, '공을 더 자주 만지세요', `선수는 이 동작에서 공을 ${pt}번, 나는 ${mt}번 만졌어요. 작게 자주 만지면 공이 덜 멀어져요.`, -1, { bars: [[`선수 ${pt}번`, pt], [`나 ${mt}번`, mt]], barsLabel: '공을 만진 횟수' });
+    const pt = G ? Math.round(mean(G.touches)) : P.touches.length, ptLo = G ? Math.min(...G.touches) : pt, mt = M.touches.length;
+    ptTxt = G ? range(G.touches, 0, String(pt)) : String(pt);
+    if (ptLo - mt >= 2) add((ptLo - mt) / 2, '공을 더 자주 만지세요', `선수는 이 동작에서 공을 ${ptTxt}번, 나는 ${mt}번 만졌어요. 작게 자주 만지면 공이 덜 멀어져요.`, -1, { bars: [[`선수 ${ptTxt}번`, pt], [`나 ${mt}번`, mt]], barsLabel: '공을 만진 횟수' });
     const both = c => { const l = c.touches.filter(x => x.foot === 0).length, r = c.touches.length - l; return l > 0 && r > 0; };
     const feetTxt = c => { const l = c.touches.filter(x => x.foot === 0).length; return `왼발 ${l}번 · 오른발 ${c.touches.length - l}번`; };
     if (both(P) && !both(M) && mt >= 2) add(1.05, '양발을 다 써 보세요', `선수는 이 동작에서 양발로 공을 만지는데(${feetTxt(P)}), 나는 한 발로만 만졌어요(${feetTxt(M)}).`, -1);
   }
   fixes.sort((a, b) => b.sev - a.sev);
 
-  R = { path, costs, acc, spd, eff, bobR, footR, proDur, meDur, fixes: fixes.slice(0, 4), avg: res.avg, ballOK, ballScore, distR };
-  window.__result = { acc, spd, eff, bobR, footR, avg: res.avg, swapped, fixes: R.fixes.map(f => f.title), proDir: P.dir, meDir: M.dir,
+  R = { path, costs, acc, spd, eff, bobR, footR, proDur, meDur, proDurTxt, ptTxt, proBallOK, fixes: fixes.slice(0, 4), avg: res.avg, ballOK, ballScore, distR };
+  window.__result = { group: G ? G.count : 1, dropped: (P.dropped || []).length, gaps: G && G.gaps, acc, spd, eff, bobR, footR, avg: res.avg, swapped, fixes: R.fixes.map(f => f.title), proDir: P.dir, meDir: M.dir,
     ball: { score: ballScore, distR, proFound: P.ballFound, meFound: M.ballFound, proTouch: P.touches.map(x => x.f), meTouch: M.touches.map(x => x.f), proDist: P.ballDist, meDist: M.ballDist } };
 }
 
@@ -747,9 +761,9 @@ function renderResult() {
   $('#r-head').textContent = R.fixes.length ? R.fixes[0].title : '선수와 거의 비슷해요';
   $('#meters').innerHTML =
     meter('정확도', '몸 모양', R.acc) +
-    meter('속도', `선수 ${R.proDur.toFixed(1)}초 · 나 ${R.meDur.toFixed(1)}초`, spd) +
+    meter('속도', `선수 ${R.proDurTxt}초 · 나 ${R.meDur.toFixed(1)}초`, spd) +
     meter('효율', R.bobR <= 1.1 ? '몸 흔들림 선수만큼 적음' : `몸 흔들림 선수의 ${R.bobR.toFixed(1)}배`, R.eff) +
-    meter('공 다루기', R.ballOK ? `터치 선수 ${P.touches.length}번 · 나 ${M.touches.length}번` : `${!P.ballOK ? '선수' : '내'} 영상에서 공 못 찾음`, R.ballOK ? R.ballScore : null);
+    meter('공 다루기', R.ballOK ? `터치 선수 ${R.ptTxt}번 · 나 ${M.touches.length}번` : `${!R.proBallOK ? '선수' : '내'} 영상에서 공 못 찾음`, R.ballOK ? R.ballScore : null);
   const notes = [];
   if (libNote) notes.push(libNote);
   if (R.acc < 50) notes.push('같은 동작인지, 찍은 방향이 같은지 확인해 주세요. 방향이 다르면 점수가 낮게 나와요.');
@@ -1111,6 +1125,49 @@ function restoreClip(r) {
   return c;
 }
 
+// 같은 동작 영상 여러 개 → 가장 가운데 영상을 뼈대로, 나머지를 같은 순간끼리 맞춰 평균과 폭(선수들끼리 다른 정도)을 만든다
+const PAIRS = [['kneeL', 'kneeR'], ['hipL', 'hipR'], ['armL', 'armR'], ['elbL', 'elbR']];
+function swapF(F) { const o = { ...F }; for (const [a, b] of PAIRS) { o[a] = F[b]; o[b] = F[a]; } if (F.tol) o.tol = swapF(F.tol); return o; }
+// 값이 선수들 범위 안이면 평균과 같다고 보고, 밖이면 벗어난 만큼만 센다
+function band(v, arr) {
+  if (!arr || arr.length < 2 || !isFinite(v)) return v;
+  const lo = Math.min(...arr), hi = Math.max(...arr), m = mean(arr);
+  return v < lo ? m - (lo - v) : v > hi ? m + (v - hi) : m;
+}
+const GROUP_FAR = 12, TOL_MAX = 8;   // 가운데 영상과 평균 12도 넘게 다르면 뺀다 · 봐주는 폭은 8도까지
+function buildGroup(recs) {
+  const cs = recs.map(restoreClip);
+  if (cs.length < 2) return cs[0];
+  const align = (a, b) => {   // b 를 a 에 맞춘다. 반대 발로 한 영상이면 왼발·오른발을 바꿔서
+    const r0 = dtw(a.F, a.n, b.F, b.n), sF = swapF(b.F), r1 = dtw(a.F, a.n, sF, b.n);
+    return r1.avg < r0.avg - 1 ? { ...r1, F: sF } : { ...r0, F: b.F };
+  };
+  const tot = cs.map(a => cs.reduce((s, b) => s + (a === b ? 0 : align(a, b).avg), 0));
+  const c0 = cs[tot.indexOf(Math.min(...tot))];
+  // 가운데 영상과 너무 다른 영상(다른 동작이 잘못 들어간 것 등)은 빼고 평균 낸다. 안 그러면 폭이 넓어져 뭐든 봐준다
+  const gaps = new Map(cs.filter(b => b !== c0).map(b => [b, align(c0, b).avg]));
+  const far = cs.filter(b => b !== c0 && gaps.get(b) > GROUP_FAR);
+  const out = far.map(c => c.lib);
+  const use = cs.filter(c => !far.includes(c));
+  if (use.length < 2) { c0.dropped = out; return c0; }
+  const keys = [...FEAT, 'head'], vals = {};
+  for (const k of keys) vals[k] = Array.from({ length: c0.n }, (_, i) => [c0.F[k][i]]);
+  for (const b of use) {
+    if (b === c0) continue;
+    const al = align(c0, b), sum = {};
+    for (const k of keys) sum[k] = Array.from({ length: c0.n }, () => []);
+    for (const [i, j] of al.path) for (const k of keys) sum[k][i].push(al.F[k][j]);
+    for (const k of keys) for (let i = 0; i < c0.n; i++) vals[k][i].push(mean(sum[k][i]));
+  }
+  const F = { tol: {} };
+  for (const k of keys) { F[k] = vals[k].map(mean); F.tol[k] = smooth(vals[k].map(std), 2).map(x => Math.min(x, TOL_MAX)); }
+  const okb = use.filter(c => c.ballOK);
+  c0.dropped = out;
+  c0.group = { gaps: [...gaps.entries()].map(([c, v]) => [c.lib.memo, +v.toFixed(1)]), count: use.length, F, durs: use.map(c => c.end - c.start), bobs: use.map(c => c.bob), foots: use.map(c => c.foot),
+    ballOK: okb.length > 0, dists: okb.map(c => c.ballDist), touches: okb.map(c => c.touches.length) };
+  return c0;
+}
+
 /* ---------- 비교하기 ---------- */
 let busy = false, libNote = '';
 $('#go').addEventListener('click', async () => {
@@ -1123,12 +1180,14 @@ $('#go').addEventListener('click', async () => {
     if (proSrc === 'lib') {
       await analyze(vclip.me, '내 영상', (m, x) => { t.textContent = m; bar.style.width = (x * 100) + '%'; });
       t.textContent = '맞춰 보는 중'; await new Promise(r => setTimeout(r, 20));
-      // 창고의 같은 동작 영상마다 맞춰 보고, 내 동작과 가장 비슷한 영상을 고른다
+      // 창고의 같은 동작 영상 여러 개를 평균 내고, 선수들끼리 다른 폭을 함께 쓴다
       const recs = liveOf(selMove);
-      let best = null;
-      for (const r of recs) { clips.pro = restoreClip(r); compare(); if (!best || R.avg < best.avg) best = { r, avg: R.avg }; }
-      clips.pro = restoreClip(best.r); compare();
-      libNote = recs.length > 1 ? `창고의 '${selMove}' 영상 ${recs.length}개 중 내 동작과 가장 비슷한 영상${best.r.memo ? `(${best.r.memo})` : ''}과 비교했어요.` : `창고의 '${selMove}' 영상과 비교했어요.`;
+      clips.pro = buildGroup(recs); compare();
+      const used = clips.pro.group ? clips.pro.group.count : 1, drop = clips.pro.dropped || [];
+      const nm = r => r.memo ? `'${r.memo}'` : `${new Date(r.at).getMonth() + 1}월 ${new Date(r.at).getDate()}일에 넣은`;
+      libNote = used > 1 ? `창고의 '${selMove}' 영상 ${used}개를 평균 내서 비교했어요. 선수들끼리도 다른 만큼은 틀린 걸로 치지 않아요.`
+        : recs.length > 1 ? `창고의 '${selMove}' 영상 중 하나와 비교했어요.` : `창고의 '${selMove}' 영상과 비교했어요. 같은 동작 영상을 2개 이상 넣으면 평균으로 비교해요.`;
+      if (drop.length) libNote += ` ${drop.map(nm).join(', ')} 영상은 다른 영상들과 동작이 많이 달라서 뺐어요. 다른 동작이면 창고에서 빼 주세요.`;
     } else {
       clips.pro = vclip.pro;
       const steps = [['pro', '선수 영상'], ['me', '내 영상']];
