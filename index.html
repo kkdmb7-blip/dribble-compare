@@ -138,6 +138,21 @@ input[type=text]{display:block;width:100%;font:inherit;font-size:16px;color:var(
 .empty{font-size:14px;color:var(--dim);margin:4px 0}
 details.gone{margin-top:10px;font-size:13px;color:var(--dim)}
 details.gone summary{cursor:pointer}
+.prev{margin-top:10px;font-size:14px}
+.prev:empty{display:none}
+.prev .pt{font-weight:600}
+.prev .pl{display:flex;gap:8px;align-items:baseline;margin-top:4px}
+.prev .pl .chip{flex:none}
+.hg{padding:10px 0;border-top:1px solid var(--line)}
+.hg:first-child{border-top:0;padding-top:2px}
+.hg .hh{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
+.hg .hh b{font-size:15px}
+.hg .hh span{font-size:13px;color:var(--dim)}
+.hr{display:flex;align-items:center;gap:8px;font-size:13px;margin-top:6px}
+.hr .d{width:74px;flex:none;color:var(--dim);font-variant-numeric:tabular-nums}
+.hr .bar{flex:1;margin:0;height:8px}
+.hr b{width:26px;flex:none;text-align:right;font-variant-numeric:tabular-nums}
+.hr button{font-size:13px;padding:4px 10px}
 </style>
 </head>
 <body>
@@ -204,6 +219,7 @@ details.gone summary{cursor:pointer}
     <section class="card">
       <div class="sum"><div class="k">선수와 닮은 정도</div><div class="big"><b id="r-total"></b><span>점</span></div></div>
       <div class="first"><div class="k" id="r-head-k"></div><b id="r-head"></b></div>
+      <div class="prev" id="r-prev"></div>
       <div class="meters" id="meters"></div>
       <p class="note" id="r-note"></p>
     </section>
@@ -226,6 +242,12 @@ details.gone summary{cursor:pointer}
       <p class="note" id="swap-note"></p>
     </section>
   </div>
+
+  <section class="card" id="hist" hidden>
+    <h2>기록</h2>
+    <p class="hint">비교할 때마다 이 폰에 저절로 쌓여요. 같은 동작끼리 묶어서 보여 줘요.</p>
+    <div id="hist-list"></div>
+  </section>
 </div>
 
 <script type="module">
@@ -272,7 +294,7 @@ document.querySelectorAll('input[type=file]').forEach(inp => inp.addEventListene
   const c = vclip[inp.dataset.clip];
   if (c === vclip.pro) { $('#save-box').hidden = true; $('#save-done').textContent = ''; }
   if (c.url) URL.revokeObjectURL(c.url);
-  c.url = URL.createObjectURL(f);
+  c.url = URL.createObjectURL(f); c.fileName = f.name;
   c.tap = null; c.box.querySelector('.dot').style.display = 'none';
   c.v.src = c.url; c.v.load();
   c.v.addEventListener('loadedmetadata', () => {
@@ -741,7 +763,7 @@ function compare(forceSwap) {
   }
   fixes.sort((a, b) => b.sev - a.sev);
 
-  R = { path, costs, acc, spd, eff, bobR, footR, proDur, meDur, proDurTxt, ptTxt, proBallOK, fixes: fixes.slice(0, 4), avg: res.avg, ballOK, ballScore, distR };
+  R = { kd, ld, ad, hd, path, costs, acc, spd, eff, bobR, footR, proDur, meDur, proDurTxt, ptTxt, proBallOK, fixes: fixes.slice(0, 4), avg: res.avg, ballOK, ballScore, distR };
   window.__result = { group: G ? G.count : 1, dropped: (P.dropped || []).length, gaps: G && G.gaps, acc, spd, eff, bobR, footR, avg: res.avg, swapped, fixes: R.fixes.map(f => f.title), proDir: P.dir, meDir: M.dir,
     ball: { score: ballScore, distR, proFound: P.ballFound, meFound: M.ballFound, proTouch: P.touches.map(x => x.f), meTouch: M.touches.map(x => x.f), proDist: P.ballDist, meDist: M.ballDist } };
 }
@@ -755,8 +777,8 @@ function meter(name, hint, v) {
 function renderResult() {
   const P = clips.pro, M = clips.me;
   const spd = Math.min(R.spd, 100);
-  const parts = [R.acc, spd, R.eff].concat(R.ballOK ? [R.ballScore] : []);
-  $('#r-total').textContent = Math.round(mean(parts));
+  $('#r-total').textContent = totalOf(R);
+  $('#r-prev').innerHTML = prevHtml();
   $('#r-head-k').textContent = R.fixes.length ? '가장 먼저 고칠 점' : '결과';
   $('#r-head').textContent = R.fixes.length ? R.fixes[0].title : '선수와 거의 비슷해요';
   $('#meters').innerHTML =
@@ -987,7 +1009,7 @@ $('#play').addEventListener('click', async () => {
   }
   stopPlay();
 });
-$('#swap').addEventListener('click', () => { stopPlay(); compare(!swapped); renderResult(); });
+$('#swap').addEventListener('click', () => { stopPlay(); compare(!swapped); saveHist(); renderResult(); });
 addEventListener('resize', () => { if (R) { sizeCanvas(); renderAt(+$('#slider').value); } });
 
 /* ---------- 선수 동작 창고 (이 폰 안에만 저장) ---------- */
@@ -996,15 +1018,17 @@ const FRAME_MAX = 540;
 let dbp = null, libRecs = [];
 function db() {
   return dbp ||= new Promise((res, rej) => {
-    const r = indexedDB.open('dribble-lib', 1);
-    r.onupgradeneeded = () => r.result.createObjectStore('clips', { keyPath: 'id', autoIncrement: true });
+    const r = indexedDB.open('dribble-lib', 2);
+    r.onupgradeneeded = () => {
+      for (const n of ['clips', 'history']) if (!r.result.objectStoreNames.contains(n)) r.result.createObjectStore(n, { keyPath: 'id', autoIncrement: true });
+    };
     r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
   });
 }
-async function store(mode, fn) {
+async function store(mode, fn, name = 'clips') {
   const d = await db();
   return new Promise((res, rej) => {
-    const t = d.transaction('clips', mode), q = fn(t.objectStore('clips'));
+    const t = d.transaction(name, mode), q = fn(t.objectStore(name));
     t.oncomplete = () => res(q && q.result); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error);
   });
 }
@@ -1199,6 +1223,8 @@ $('#go').addEventListener('click', async () => {
       compare();
     }
     prog.classList.remove('on');
+    curHist = null;
+    await saveHist();
     renderResult();
     $('#result').scrollIntoView({ behavior: 'smooth', block: 'start' });
   } catch (e) {
@@ -1209,7 +1235,90 @@ $('#go').addEventListener('click', async () => {
   } finally { busy = false; updateGo(); }
 });
 
+/* ---------- 아이 기록 (이 폰 안에만) ---------- */
+// 비교할 때마다 한 줄씩: 언제, 어떤 동작, 점수, 가장 먼저 고칠 점, 지난번과 견줄 값들
+let histRecs = [], curHist = null, prevRec = null;
+const totalOf = r => Math.round(mean([r.acc, Math.min(r.spd, 100), r.eff].concat(r.ballOK ? [r.ballScore] : [])));
+const stamp = t => { const d = new Date(t), z = n => String(n).padStart(2, '0'); return `${d.getMonth() + 1}.${d.getDate()} ${z(d.getHours())}:${z(d.getMinutes())}`; };
+function histKey() {
+  if (proSrc === 'lib') return { key: 'lib:' + selMove, label: selMove };
+  const n = vclip.pro.fileName || '';
+  return { key: 'vid:' + n, label: '직접 올린 선수 영상' + (n ? ` (${n.length > 16 ? n.slice(0, 15) + '…' : n})` : '') };
+}
+async function saveHist() {
+  if (!R) return;
+  const { key, label } = curHist || histKey();
+  const rec = { ...(curHist || { at: Date.now() }), key, label, total: totalOf(R), acc: R.acc, spd: R.spd, eff: R.eff, ball: R.ballOK ? R.ballScore : null,
+    head: R.fixes.length ? R.fixes[0].title : null, kd: R.kd, ld: R.ld, ad: R.ad, hd: R.hd, bobR: R.bobR, footR: R.footR,
+    distR: R.ballOK ? R.distR : null, meDur: R.meDur };
+  if (!curHist) prevRec = histRecs.filter(r => r.key === key && !r.deletedAt).sort((a, b) => b.at - a.at)[0] || null;
+  try {
+    rec.id = await store('readwrite', s => s.put(rec), 'history');
+    histRecs = histRecs.filter(r => r.id !== rec.id).concat(rec);
+    curHist = rec;
+  } catch (e) { console.error(e); }
+  renderHist();
+}
+// 지난번(같은 동작)과 견줘서 좋아진 것·나빠진 것
+function prevHtml() {
+  const p = prevRec, c = curHist;
+  if (!p || !c) return '';
+  const d = c.total - p.total;
+  const head = d > 0 ? `지난번(${stamp(p.at)}) ${p.total}점보다 ${d}점 올랐어요` : d < 0 ? `지난번(${stamp(p.at)}) ${p.total}점보다 ${-d}점 내려갔어요` : `지난번(${stamp(p.at)})과 같은 점수예요`;
+  const items = [];   // [얼마나 좋아졌나(+)/나빠졌나(-), 좋아졌을 때 글, 나빠졌을 때 글]
+  const deg = (k, name) => { if (!isFinite(p[k]) || !isFinite(c[k])) return; const g = Math.abs(p[k]) - Math.abs(c[k]); if (Math.abs(g) >= 3) items.push([g / 3, `${name}가 선수와 ${Math.round(g)}도 더 가까워졌어요`, `${name}가 선수와 ${Math.round(-g)}도 더 멀어졌어요`]); };
+  deg('kd', '무릎 굽히기'); deg('ld', '상체 기울기'); deg('ad', '팔 벌리기'); deg('hd', '고개 각도');
+  if (isFinite(p.bobR) && isFinite(c.bobR) && Math.abs(p.bobR - c.bobR) >= 0.15)
+    items.push([(p.bobR - c.bobR) / 0.15, `몸 흔들림이 줄었어요 (선수의 ${p.bobR.toFixed(1)}배 → ${c.bobR.toFixed(1)}배)`, `몸이 더 흔들렸어요 (선수의 ${p.bobR.toFixed(1)}배 → ${c.bobR.toFixed(1)}배)`]);
+  if (isFinite(p.footR) && isFinite(c.footR) && Math.abs(p.footR - c.footR) >= 0.1)
+    items.push([(c.footR - p.footR) / 0.1, `발이 빨라졌어요 (선수의 ${Math.round(p.footR * 100)}% → ${Math.round(c.footR * 100)}%)`, `발이 느려졌어요 (선수의 ${Math.round(p.footR * 100)}% → ${Math.round(c.footR * 100)}%)`]);
+  if (isFinite(p.meDur) && isFinite(c.meDur) && Math.abs(p.meDur - c.meDur) >= 0.2)
+    items.push([(p.meDur - c.meDur) / 0.2, `같은 동작을 ${(p.meDur - c.meDur).toFixed(1)}초 더 빨리 했어요`, `같은 동작에 ${(c.meDur - p.meDur).toFixed(1)}초 더 걸렸어요`]);
+  if (p.distR != null && c.distR != null && Math.abs(p.distR - c.distR) >= 0.15)
+    items.push([(p.distR - c.distR) / 0.15, '공을 몸에 더 가까이 붙였어요', '공이 몸에서 더 멀어졌어요']);
+  const good = items.filter(x => x[0] > 0).sort((a, b) => b[0] - a[0]).slice(0, 2);
+  const bad = items.filter(x => x[0] < 0).sort((a, b) => a[0] - b[0]).slice(0, 1);
+  return `<div class="pt">${head}</div>` + good.map(x => `<div class="pl"><span class="chip good">좋아짐</span><span>${x[1]}</span></div>`).join('')
+    + bad.map(x => `<div class="pl"><span class="chip bad">나빠짐</span><span>${x[2]}</span></div>`).join('');
+}
+async function loadHist() {
+  try {
+    histRecs = await store('readonly', s => s.getAll(), 'history') || [];
+    const old = histRecs.filter(r => r.deletedAt && Date.now() - r.deletedAt > 7 * 864e5);
+    if (old.length) { await store('readwrite', s => { old.forEach(r => s.delete(r.id)); }, 'history'); histRecs = histRecs.filter(r => !old.includes(r)); }
+  } catch (e) { console.error(e); histRecs = []; }
+  renderHist();
+}
+function renderHist() {
+  const live = histRecs.filter(r => !r.deletedAt).sort((a, b) => b.at - a.at), gone = histRecs.filter(r => r.deletedAt);
+  $('#hist').hidden = !live.length && !gone.length;
+  const keys = [];
+  for (const r of live) if (!keys.includes(r.key)) keys.push(r.key);
+  let h = keys.map(k => {
+    const rs = live.filter(r => r.key === k), first = rs[rs.length - 1], last = rs[0], d = last.total - first.total;
+    const sum = rs.length > 1 ? (d > 0 ? ` · 처음보다 ${d}점 올랐어요` : d < 0 ? ` · 처음보다 ${-d}점 내려갔어요` : ' · 처음과 같아요') : '';
+    return `<div class="hg"><div class="hh"><b>${esc(last.label)}</b><span>${rs.length}번${sum}</span></div>`
+      + rs.slice(0, 10).map(r => `<div class="hr"><span class="d">${stamp(r.at)}</span><div class="bar"><i class="${grade(r.total)[0] === 'good' ? '' : grade(r.total)[0]}" style="width:${r.total}%"></i></div><b>${r.total}</b><button data-hdel="${r.id}">빼기</button></div>`).join('')
+      + (rs.length > 10 ? `<p class="note" style="margin-top:6px">최근 10번만 보여 줘요.</p>` : '') + '</div>';
+  }).join('');
+  if (!live.length) h = '<p class="empty">기록이 없어요.</p>';
+  if (gone.length) h += `<details class="gone"><summary>뺀 기록 ${gone.length}개 (7일 동안 되돌릴 수 있어요)</summary><div class="lc">`
+    + gone.map(r => `<div class="lr"><span>${esc(r.label)} · ${stamp(r.at)} · ${r.total}점</span><button data-hundo="${r.id}">되돌리기</button></div>`).join('') + '</div></details>';
+  const open = $('#hist-list details.gone')?.open;
+  $('#hist-list').innerHTML = h;
+  if (open && $('#hist-list details.gone')) $('#hist-list details.gone').open = true;
+}
+$('#hist-list').addEventListener('click', async e => {
+  const b = e.target.closest('button'); if (!b) return;
+  const id = +(b.dataset.hdel || b.dataset.hundo); if (!id) return;
+  const r = histRecs.find(x => x.id === id); if (!r) return;
+  if (b.dataset.hdel) r.deletedAt = Date.now(); else delete r.deletedAt;
+  await store('readwrite', s => s.put(r), 'history');
+  renderHist();
+});
+
 loadLib();
+loadHist();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 </script>
 </body>
