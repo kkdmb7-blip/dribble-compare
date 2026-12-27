@@ -120,6 +120,24 @@ button:disabled{opacity:.45;cursor:default}
 input[type=range]{width:100%;margin:10px 0 2px;accent-color:var(--accent)}
 .seg button.on{background:var(--accent-weak);border-color:var(--accent);font-weight:600}
 .pos{font-size:13px;color:var(--dim);font-variant-numeric:tabular-nums}
+
+.save{margin-top:12px;padding:12px;border-radius:10px;border:1px solid var(--line)}
+input[type=text]{display:block;width:100%;font:inherit;font-size:16px;color:var(--fg);background:var(--card);
+  border:1px solid var(--line);border-radius:10px;padding:9px 11px;margin-top:8px}
+.okmsg{font-size:14px;color:var(--accent);margin:8px 0 0}
+.okmsg:empty{display:none}
+.lm{padding:10px 0;border-top:1px solid var(--line)}
+.lm:first-child{border-top:0;padding-top:2px}
+.lm .row{margin-top:0}
+.lm .cnt{font-size:13px;color:var(--dim)}
+.lm button.on{background:var(--accent-weak);border-color:var(--accent);font-weight:600}
+.lc{font-size:13px;color:var(--dim);margin-top:6px}
+.lc .lr{display:flex;align-items:center;gap:8px;margin-top:4px}
+.lc .lr span{flex:1}
+.lc .lr button{font-size:13px;padding:4px 10px}
+.empty{font-size:14px;color:var(--dim);margin:4px 0}
+details.gone{margin-top:10px;font-size:13px;color:var(--dim)}
+details.gone summary{cursor:pointer}
 </style>
 </head>
 <body>
@@ -131,13 +149,30 @@ input[type=range]{width:100%;margin:10px 0 2px;accent-color:var(--accent)}
 <div class="wrap">
   <section class="card" id="c-pro">
     <h2>1. 선수 영상</h2>
-    <p class="hint">따라 하고 싶은 선수의 드리블 영상을 고르고, 그 동작이 시작하고 끝나는 곳을 정해 주세요.</p>
-    <label class="filebtn">영상 고르기<input type="file" accept="video/*" data-clip="pro"></label>
-    <div class="vbox" data-clip="pro"><video playsinline muted preload="auto" controls></video><div class="pick">볼 사람을 눌러 주세요</div><div class="dot"></div></div>
-    <div class="ctl" data-clip="pro" hidden>
-      <div class="row"><button data-act="start">여기서 시작</button><button data-act="end">여기서 끝</button><button data-act="pick">볼 사람 고르기</button></div>
-      <div class="range"></div>
+    <div class="row seg" id="pro-src" style="margin:6px 0 10px"><button data-src="video" class="on">영상 올리기</button><button data-src="lib">창고에서 고르기</button></div>
+    <div id="src-video">
+      <p class="hint">따라 하고 싶은 선수의 드리블 영상을 고르고, 그 동작이 시작하고 끝나는 곳을 정해 주세요.</p>
+      <label class="filebtn">영상 고르기<input type="file" accept="video/*" data-clip="pro"></label>
+      <div class="vbox" data-clip="pro"><video playsinline muted preload="auto" controls></video><div class="pick">볼 사람을 눌러 주세요</div><div class="dot"></div></div>
+      <div class="ctl" data-clip="pro" hidden>
+        <div class="row"><button data-act="start">여기서 시작</button><button data-act="end">여기서 끝</button><button data-act="pick">볼 사람 고르기</button><button data-act="save">창고에 넣기</button></div>
+        <div class="range"></div>
+      </div>
+      <div class="save" id="save-box" hidden>
+        <p class="hint" style="margin:0">어떤 동작인가요? 같은 이름으로 넣은 영상끼리 한 동작으로 묶여요.</p>
+        <input type="text" id="save-move" list="moves" placeholder="동작 이름 (예: 엘라스티코)" autocomplete="off">
+        <input type="text" id="save-memo" placeholder="메모 (안 써도 돼요)" autocomplete="off">
+        <div class="row"><button class="primary" id="save-go">넣기</button><button id="save-cancel">그만두기</button></div>
+        <div class="prog" id="save-prog"><div class="t"></div><div class="bar"><i></i></div></div>
+        <div class="err" id="save-err"></div>
+      </div>
+      <p class="okmsg" id="save-done"></p>
     </div>
+    <div id="src-lib" hidden>
+      <p class="hint">비교할 동작을 골라 주세요. 한 동작에 영상이 여러 개면, 내 동작과 가장 비슷한 영상과 비교해요.</p>
+      <div id="lib-list"></div>
+    </div>
+    <datalist id="moves"></datalist>
   </section>
 
   <section class="card" id="c-me">
@@ -211,6 +246,9 @@ for (const k of ['pro', 'me']) {
   c.v = c.box.querySelector('video');
   c.ctl = document.querySelector(`.ctl[data-clip=${k}]`);
 }
+// 화면에서 고른 영상 (clips.pro 는 창고에서 꺼낸 선수 동작으로 바뀔 수 있다)
+const vclip = { pro: clips.pro, me: clips.me };
+let proSrc = 'video', selMove = null;
 
 /* ---------- 영상 고르기·구간 ---------- */
 const fmt = t => t.toFixed(2) + '초';
@@ -223,13 +261,16 @@ function showRange(c) {
   c.ctl.querySelector('.range').innerHTML = h;
   updateGo();
 }
+const clipOK = c => { const d = c.end - c.start; return !!c.v.src && d >= 0.3 && d <= MAX_SEC; };
 function updateGo() {
-  const ok = ['pro', 'me'].every(k => { const c = clips[k]; const d = c.end - c.start; return c.v.src && d >= 0.3 && d <= MAX_SEC; });
-  $('#go').disabled = !ok || busy;
+  const proOK = proSrc === 'lib' ? !!selMove && liveOf(selMove).length > 0 : clipOK(vclip.pro);
+  $('#go').disabled = !proOK || !clipOK(vclip.me) || busy;
+  $('#save-go').disabled = busy;
 }
 document.querySelectorAll('input[type=file]').forEach(inp => inp.addEventListener('change', () => {
   const f = inp.files[0]; if (!f) return;
-  const c = clips[inp.dataset.clip];
+  const c = vclip[inp.dataset.clip];
+  if (c === vclip.pro) { $('#save-box').hidden = true; $('#save-done').textContent = ''; }
   if (c.url) URL.revokeObjectURL(c.url);
   c.url = URL.createObjectURL(f);
   c.tap = null; c.box.querySelector('.dot').style.display = 'none';
@@ -242,14 +283,15 @@ document.querySelectorAll('input[type=file]').forEach(inp => inp.addEventListene
 }));
 document.querySelectorAll('.ctl').forEach(ctl => ctl.addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
-  const c = clips[ctl.dataset.clip], t = c.v.currentTime;
+  const c = vclip[ctl.dataset.clip], t = c.v.currentTime;
+  if (b.dataset.act === 'save') { c.v.pause(); openSave(); return; }
   if (b.dataset.act === 'start') { c.start = t; if (c.end <= t) c.end = Math.min(c.v.duration, t + 2); }
   if (b.dataset.act === 'end') { c.end = t; if (c.start >= t) c.start = Math.max(0, t - 2); }
   if (b.dataset.act === 'pick') { c.v.pause(); c.box.querySelector('.pick').classList.add('on'); return; }
   showRange(c);
 }));
 document.querySelectorAll('.vbox .pick').forEach(p => p.addEventListener('click', e => {
-  const box = p.closest('.vbox'), c = clips[box.dataset.clip], v = c.v;
+  const box = p.closest('.vbox'), c = vclip[box.dataset.clip], v = c.v;
   const r = v.getBoundingClientRect();
   // 영상이 상자 안에 가운데 맞춰 들어가 있으므로(위아래나 양옆 검은 띠) 실제 그림 자리로 바꾼다
   const s = Math.min(r.width / v.videoWidth, r.height / v.videoHeight);
@@ -546,6 +588,12 @@ function build(c, raw) {
   }
   const found = sel.filter(Boolean).length;
   if (found < c.n * 0.6) throw new Error(`${c.name === '선수' ? '선수' : '내'} 영상에서 사람을 찾지 못한 장면이 많아요 (${Math.round(found / c.n * 100)}%만 찾음). 사람이 크게 나오는 영상을 쓰거나 '볼 사람 고르기'로 눌러 주세요.`);
+  c.sel = sel;
+  derive(c);
+}
+// 고른 사람의 관절 자리(c.sel)에서 나머지 값을 모두 만든다 (창고에서 꺼낸 동작도 이걸로 다시 만든다)
+function derive(c) {
+  const sel = c.sel;
   const legVis = mean(sel.filter(Boolean).map(p => mean([25, 26, 27, 28].map(i => p[i][2]))));
   c.legWarn = legVis < 0.5;
   const T = median(sel.map(p => p ? torso(p) : NaN));
@@ -554,7 +602,7 @@ function build(c, raw) {
   const disp = mid(sel[valid[valid.length - 1]], 23, 24)[0] - mid(sel[valid[0]], 23, 24)[0];
   const face = mean(sel.map(p => p ? p[0][0] - mid(p, 11, 12)[0] : NaN));
   c.dir = Math.abs(disp) > T * 0.5 ? Math.sign(disp) : (Math.sign(face) || 1);
-  c.sel = sel; c.T = T;
+  c.T = T;
   c.norm = sel.map(p => p ? p.map(q => [c.dir > 0 ? q[0] : c.W - q[0], q[1], q[2]]) : null);
   c.base = c.norm;
   computeSeries(c);
@@ -703,6 +751,7 @@ function renderResult() {
     meter('효율', R.bobR <= 1.1 ? '몸 흔들림 선수만큼 적음' : `몸 흔들림 선수의 ${R.bobR.toFixed(1)}배`, R.eff) +
     meter('공 다루기', R.ballOK ? `터치 선수 ${P.touches.length}번 · 나 ${M.touches.length}번` : `${!P.ballOK ? '선수' : '내'} 영상에서 공 못 찾음`, R.ballOK ? R.ballScore : null);
   const notes = [];
+  if (libNote) notes.push(libNote);
   if (R.acc < 50) notes.push('같은 동작인지, 찍은 방향이 같은지 확인해 주세요. 방향이 다르면 점수가 낮게 나와요.');
   if (P.legWarn || M.legWarn) notes.push(`${P.legWarn ? '선수' : '내'} 영상에서 다리가 잘 안 보여요. 무릎·발 쪽 결과는 덜 정확해요.`);
   notes.push('정확도는 몸 모양, 속도는 걸린 시간, 효율은 몸이 덜 흔들리는 정도, 공 다루기는 공을 발에 붙이는 정도예요.');
@@ -731,6 +780,17 @@ function renderResult() {
 /* ---------- 고칠 점 그림: 같은 순간의 선수(왼쪽)와 나(오른쪽), 고칠 곳만 굵게 ---------- */
 let vidLock = Promise.resolve();
 function withVideos(fn) { const p = vidLock.then(fn); vidLock = p.catch(() => {}); return p; }
+// 장면 그림: 올린 영상은 그 자리로 감고, 창고 동작은 저장해 둔 작은 그림을 꺼낸다
+const bmps = new Map();
+async function frameAt(c, f) {
+  if (!c.frames) { await seek(c.v, c.start + f * c.dt); c.img = c.v; c.fs = 1; return; }
+  const b = c.frames[clamp(f, 0, c.frames.length - 1)];
+  if (!bmps.has(b)) {
+    bmps.set(b, createImageBitmap(b));
+    if (bmps.size > 16) { const [k0, v0] = bmps.entries().next().value; bmps.delete(k0); v0.then(x => x.close()).catch(() => {}); }
+  }
+  c.img = await bmps.get(b);
+}
 const nearestPose = (c, f) => { for (let d = 0; d < c.n; d++) for (const g of [f - d, f + d]) if (c.sel[g]) return g; return -1; };
 function snap(canvas, fix) {
   const P = clips.pro, M = clips.me, [i, j] = R.path[fix.k];
@@ -738,7 +798,7 @@ function snap(canvas, fix) {
   canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr); canvas.style.height = h + 'px';
   const g = canvas.getContext('2d');
   return withVideos(async () => {
-    await Promise.all([seek(P.v, P.start + i * P.dt), seek(M.v, M.start + j * M.dt)]);
+    await Promise.all([frameAt(P, i), frameAt(M, j)]);
     const W = canvas.width, H = canvas.height, half = W / 2, gap = Math.max(2, W / 200);
     g.fillStyle = '#000'; g.fillRect(0, 0, W, H);
     [[P, i, css('--pro'), '선수', P.dir !== M.dir], [M, j, css('--accent'), '나', false]].forEach(([c, f0, col, label, flip], n) => {
@@ -754,8 +814,9 @@ function snap(canvas, fix) {
       else { const nh = (x1 - x0) * ar, cy = (y0 + y1) / 2; y0 = cy - nh / 2; y1 = cy + nh / 2; }
       const sc = bw / (x1 - x0), ox = n ? half + gap : 0;
       g.save(); g.beginPath(); g.rect(ox, 0, bw, H); g.clip();
-      if (flip) { g.translate(ox + bw, 0); g.scale(-1, 1); g.drawImage(c.v, x0, y0, x1 - x0, y1 - y0, 0, 0, bw, H); }
-      else g.drawImage(c.v, x0, y0, x1 - x0, y1 - y0, ox, 0, bw, H);
+      const k = c.fs;   // 창고 동작은 작게 줄인 그림이라 자리를 그 크기로 바꾼다
+      if (flip) { g.translate(ox + bw, 0); g.scale(-1, 1); g.drawImage(c.img, x0 * k, y0 * k, (x1 - x0) * k, (y1 - y0) * k, 0, 0, bw, H); }
+      else g.drawImage(c.img, x0 * k, y0 * k, (x1 - x0) * k, (y1 - y0) * k, ox, 0, bw, H);
       g.restore();
       const map = q => [flip ? ox + (x1 - q[0]) * sc : ox + (q[0] - x0) * sc, (q[1] - y0) * sc];
       const lw = Math.max(2, W / 150);
@@ -835,7 +896,7 @@ function draw(k) {
   const meC = css('--accent'), proC = css('--pro');
   if (mode === 'over') {
     const f = fit(M.W, M.H, 0, 0, W, H);
-    ctx.drawImage(M.v, f.ox, f.oy, M.W * f.s, M.H * f.s);
+    ctx.drawImage(M.img, f.ox, f.oy, M.W * f.s, M.H * f.s);
     const toScr = q => [f.ox + q[0] * f.s, f.oy + q[1] * f.s];
     const mp = M.sel[j], pp = P.norm[i];
     if (mp && pp) {
@@ -859,8 +920,8 @@ function draw(k) {
     const boxes = side ? [[0, 0, W / 2, H], [W / 2, 0, W / 2, H]] : [[0, 0, W, H / 2], [0, H / 2, W, H / 2]];
     [[P, i, proC, '선수', P.dir !== M.dir], [M, j, meC, '나', false]].forEach(([c, idx, col, label, flip], n) => {
       const f = fit(c.W, c.H, ...boxes[n]);
-      if (flip) { ctx.save(); ctx.translate(f.ox + c.W * f.s, f.oy); ctx.scale(-1, 1); ctx.drawImage(c.v, 0, 0, c.W * f.s, c.H * f.s); ctx.restore(); }
-      else ctx.drawImage(c.v, f.ox, f.oy, c.W * f.s, c.H * f.s);
+      if (flip) { ctx.save(); ctx.translate(f.ox + c.W * f.s, f.oy); ctx.scale(-1, 1); ctx.drawImage(c.img, 0, 0, c.W * f.s, c.H * f.s); ctx.restore(); }
+      else ctx.drawImage(c.img, f.ox, f.oy, c.W * f.s, c.H * f.s);
       const map = q => [f.ox + (flip ? c.W - q[0] : q[0]) * f.s, f.oy + q[1] * f.s];
       drawSkel(c.sel[idx], map, col, lw * (side ? 0.7 : 1));
       if (c.ballOK) drawBall(c.ball[idx], map, f.s, '#fff', lw * (side ? 0.7 : 1));
@@ -875,7 +936,7 @@ async function renderAt(k) {
   rBusy = true;
   const [i, j] = R.path[k];
   await withVideos(async () => {
-    await Promise.all([seek(clips.pro.v, clips.pro.start + i * clips.pro.dt), seek(clips.me.v, clips.me.start + j * clips.me.dt)]);
+    await Promise.all([frameAt(clips.pro, i), frameAt(clips.me, j)]);
     draw(k);
   });
   rBusy = false;
@@ -915,23 +976,169 @@ $('#play').addEventListener('click', async () => {
 $('#swap').addEventListener('click', () => { stopPlay(); compare(!swapped); renderResult(); });
 addEventListener('resize', () => { if (R) { sizeCanvas(); renderAt(+$('#slider').value); } });
 
+/* ---------- 선수 동작 창고 (이 폰 안에만 저장) ---------- */
+// 한 줄 = 선수 영상 하나: 동작 이름, 메모, 고른 사람의 관절 자리, 공 자리, 장면마다 작게 줄인 그림
+const FRAME_MAX = 540;
+let dbp = null, libRecs = [];
+function db() {
+  return dbp ||= new Promise((res, rej) => {
+    const r = indexedDB.open('dribble-lib', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('clips', { keyPath: 'id', autoIncrement: true });
+    r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+  });
+}
+async function store(mode, fn) {
+  const d = await db();
+  return new Promise((res, rej) => {
+    const t = d.transaction('clips', mode), q = fn(t.objectStore('clips'));
+    t.oncomplete = () => res(q && q.result); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error);
+  });
+}
+const esc = s => String(s).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
+const liveOf = move => libRecs.filter(r => r.move === move && !r.deletedAt);
+async function loadLib() {
+  try {
+    libRecs = await store('readonly', s => s.getAll()) || [];
+    // 뺀 지 7일 지난 것만 정말로 지운다
+    const old = libRecs.filter(r => r.deletedAt && Date.now() - r.deletedAt > 7 * 864e5);
+    if (old.length) { await store('readwrite', s => { old.forEach(r => s.delete(r.id)); }); libRecs = libRecs.filter(r => !old.includes(r)); }
+  } catch (e) { console.error(e); libRecs = []; }
+  renderLib();
+}
+function renderLib() {
+  const moves = [];
+  for (const r of libRecs.slice().sort((a, b) => b.at - a.at)) if (!r.deletedAt && !moves.includes(r.move)) moves.push(r.move);
+  if (selMove && !moves.includes(selMove)) selMove = null;
+  $('#moves').innerHTML = moves.map(m => `<option value="${esc(m)}">`).join('');
+  const day = t => { const d = new Date(t); return `${d.getMonth() + 1}월 ${d.getDate()}일`; };
+  const clipRow = r => `<div class="lr"><span>${esc(r.memo || day(r.at) + '에 넣은 영상')} · ${r.dur.toFixed(1)}초</span><button data-del="${r.id}">빼기</button></div>`;
+  let h = moves.length ? moves.map(m => {
+    const live = liveOf(m);
+    return `<div class="lm"><div class="row"><button data-move="${esc(m)}" class="${m === selMove ? 'on' : ''}">${esc(m)}</button><span class="cnt">영상 ${live.length}개</span></div>`
+      + `<div class="lc">${live.map(clipRow).join('')}</div></div>`;
+  }).join('') : `<p class="empty">창고가 비어 있어요. '영상 올리기'에서 선수 영상을 고르고 '창고에 넣기'를 눌러 주세요.</p>`;
+  const gone = libRecs.filter(r => r.deletedAt);
+  if (gone.length) h += `<details class="gone"><summary>뺀 영상 ${gone.length}개 (7일 동안 되돌릴 수 있어요)</summary><div class="lc">`
+    + gone.map(r => `<div class="lr"><span>${esc(r.move)} · ${esc(r.memo || day(r.at) + '에 넣은 영상')}</span><button data-undo="${r.id}">되돌리기</button></div>`).join('') + '</div></details>';
+  const open = $('#lib-list details.gone')?.open;
+  $('#lib-list').innerHTML = h;
+  if (open && $('#lib-list details.gone')) $('#lib-list details.gone').open = true;
+  updateGo();
+}
+async function markDeleted(id, on) {
+  const r = libRecs.find(x => x.id === id); if (!r) return;
+  if (on) r.deletedAt = Date.now(); else delete r.deletedAt;
+  await store('readwrite', s => s.put(r));
+  renderLib();
+}
+$('#lib-list').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.move !== undefined) { selMove = b.dataset.move; $('#result').classList.remove('on'); renderLib(); }
+  if (b.dataset.del) markDeleted(+b.dataset.del, true);
+  if (b.dataset.undo) markDeleted(+b.dataset.undo, false);
+});
+$('#pro-src').addEventListener('click', e => {
+  const b = e.target.closest('button[data-src]'); if (!b || busy) return;
+  proSrc = b.dataset.src;
+  $('#pro-src').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
+  $('#src-video').hidden = proSrc !== 'video'; $('#src-lib').hidden = proSrc !== 'lib';
+  $('#result').classList.remove('on');
+  updateGo();
+});
+
+function openSave() {
+  const box = $('#save-box');
+  box.hidden = false; $('#save-err').classList.remove('on'); $('#save-done').textContent = '';
+  box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+$('#save-cancel').addEventListener('click', () => { if (!busy) $('#save-box').hidden = true; });
+// 장면마다 그림을 작게 줄여 저장한다 (결과 화면 그림·영상 비교에 쓴다)
+async function captureFrames(c, onProg) {
+  const s = Math.min(1, FRAME_MAX / Math.max(c.W, c.H)), fw = Math.round(c.W * s), fh = Math.round(c.H * s);
+  const cv2 = document.createElement('canvas'); cv2.width = fw; cv2.height = fh;
+  const g = cv2.getContext('2d'), frames = [];
+  for (let f = 0; f < c.n; f++) {
+    await seek(c.v, c.start + f * c.dt);
+    g.drawImage(c.v, 0, 0, fw, fh);
+    frames.push(await new Promise(r => cv2.toBlob(r, 'image/jpeg', 0.72)));
+    onProg(f + 1, c.n);
+  }
+  return { frames, fw, fh };
+}
+const clipKey = c => [c.url, c.start, c.end, c.tap && c.tap.x, c.tap && c.tap.y].join('|');
+// 올린 영상을 분석한다. 같은 영상·같은 구간을 이미 분석했으면 그대로 쓴다
+async function analyze(c, label, onProg) {
+  if (c.doneKey === clipKey(c)) return;
+  c.doneKey = null;
+  const raw = await detectClip(c, (i, n) => onProg(`${label}에서 몸 자리 찾는 중 ${i}/${n}`, 0.6 * i / n));
+  build(c, raw);
+  await ballPass(c, (i, n) => onProg(`${label}에서 공 찾는 중 ${i}/${n}`, 0.6 + 0.4 * i / n));
+  c.doneKey = clipKey(c);
+}
+$('#save-go').addEventListener('click', async () => {
+  const c = vclip.pro, move = $('#save-move').value.trim(), memo = $('#save-memo').value.trim();
+  const err = $('#save-err'), prog = $('#save-prog'), t = prog.querySelector('.t'), bar = prog.querySelector('i');
+  const fail = m => { err.textContent = m; err.classList.add('on'); };
+  err.classList.remove('on');
+  if (!move) return fail('동작 이름을 적어 주세요.');
+  if (!clipOK(c)) return fail(`선수 영상의 구간을 0.3초~${MAX_SEC}초로 정해 주세요.`);
+  busy = true; updateGo(); stopPlay(); prog.classList.add('on');
+  try {
+    await withVideos(async () => {
+      await prepare(m => { t.textContent = m; bar.style.width = '3%'; });
+      await analyze(c, '선수 영상', (m, x) => { t.textContent = m; bar.style.width = (x * 80) + '%'; });
+      const fr = await captureFrames(c, (i, n) => { t.textContent = `그림 저장하는 중 ${i}/${n}`; bar.style.width = (80 + 20 * i / n) + '%'; });
+      const rec = { move, memo, at: Date.now(), n: c.n, dt: c.dt, dur: c.end - c.start, W: c.W, H: c.H,
+        sel: c.sel, ball: c.ball, ballFound: c.ballFound, frames: fr.frames, fw: fr.fw, fh: fr.fh };
+      rec.id = await store('readwrite', s => s.add(rec));
+      libRecs.push(rec);
+    });
+    if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+    $('#save-box').hidden = true; $('#save-memo').value = '';
+    renderLib();
+    $('#save-done').textContent = `창고에 넣었어요. '${move}' 영상 ${liveOf(move).length}개`;
+  } catch (e) {
+    console.error(e);
+    fail(e.message && /[가-힣]/.test(e.message) ? e.message : '창고에 넣지 못했어요. 인터넷 연결과 폰 저장 공간을 확인하고 다시 눌러 주세요. (' + (e.message || e) + ')');
+  } finally { prog.classList.remove('on'); busy = false; updateGo(); }
+});
+// 창고 한 줄을 비교에 쓸 선수 동작으로 되살린다
+function restoreClip(r) {
+  const c = { name: '선수', lib: r, start: 0, end: r.dur, n: r.n, dt: r.dt, W: r.W, H: r.H, tap: null, frames: r.frames, fs: r.fw / r.W };
+  c.sel = r.sel; derive(c);
+  c.ball = r.ball.map(b => b && { ...b }); c.ballFound = r.ballFound; c.ballOK = c.ballFound >= 0.35;
+  ballStats(c);
+  return c;
+}
+
 /* ---------- 비교하기 ---------- */
-let busy = false;
+let busy = false, libNote = '';
 $('#go').addEventListener('click', async () => {
   busy = true; updateGo(); stopPlay();
   const prog = $('#prog'), t = prog.querySelector('.t'), bar = prog.querySelector('i'), err = $('#err');
   err.classList.remove('on'); prog.classList.add('on'); $('#result').classList.remove('on');
   try {
     await prepare(m => { t.textContent = m; bar.style.width = '3%'; });
-    const steps = [['pro', '선수 영상'], ['me', '내 영상']];
-    for (let s = 0; s < 2; s++) {
-      const [k, label] = steps[s], c = clips[k];
-      const raw = await detectClip(c, (i, n) => { t.textContent = `${label}에서 몸 자리 찾는 중 ${i}/${n}`; bar.style.width = ((s + 0.6 * i / n) / 2 * 100) + '%'; });
-      build(c, raw);
-      await ballPass(c, (i, n) => { t.textContent = `${label}에서 공 찾는 중 ${i}/${n}`; bar.style.width = ((s + 0.6 + 0.4 * i / n) / 2 * 100) + '%'; });
+    libNote = '';
+    if (proSrc === 'lib') {
+      await analyze(vclip.me, '내 영상', (m, x) => { t.textContent = m; bar.style.width = (x * 100) + '%'; });
+      t.textContent = '맞춰 보는 중'; await new Promise(r => setTimeout(r, 20));
+      // 창고의 같은 동작 영상마다 맞춰 보고, 내 동작과 가장 비슷한 영상을 고른다
+      const recs = liveOf(selMove);
+      let best = null;
+      for (const r of recs) { clips.pro = restoreClip(r); compare(); if (!best || R.avg < best.avg) best = { r, avg: R.avg }; }
+      clips.pro = restoreClip(best.r); compare();
+      libNote = recs.length > 1 ? `창고의 '${selMove}' 영상 ${recs.length}개 중 내 동작과 가장 비슷한 영상${best.r.memo ? `(${best.r.memo})` : ''}과 비교했어요.` : `창고의 '${selMove}' 영상과 비교했어요.`;
+    } else {
+      clips.pro = vclip.pro;
+      const steps = [['pro', '선수 영상'], ['me', '내 영상']];
+      for (let s = 0; s < 2; s++) {
+        const [k, label] = steps[s];
+        await analyze(vclip[k], label, (m, x) => { t.textContent = m; bar.style.width = ((s + x) / 2 * 100) + '%'; });
+      }
+      t.textContent = '맞춰 보는 중'; await new Promise(r => setTimeout(r, 20));
+      compare();
     }
-    t.textContent = '맞춰 보는 중'; await new Promise(r => setTimeout(r, 20));
-    compare();
     prog.classList.remove('on');
     renderResult();
     $('#result').scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -943,6 +1150,7 @@ $('#go').addEventListener('click', async () => {
   } finally { busy = false; updateGo(); }
 });
 
+loadLib();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 </script>
 </body>

@@ -1,6 +1,6 @@
 // 껍데기만 받아둔다. 영상은 기기 안에서만 다루므로 서비스워커가 영상을 만질 일은 없다.
 // 먼저 네트워크를 보고, 안 되면 캐시 — 안 그러면 고친 것이 폰에 안 내려간다.
-const V = 'dribble-v3';
+const V = 'dribble-v4';
 const SHELL = ['./', './index.html', './manifest.webmanifest'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(V).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
