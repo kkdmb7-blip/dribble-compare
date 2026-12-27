@@ -74,7 +74,8 @@ button:disabled{opacity:.45;cursor:default}
 
 #result{display:none}
 #result.on{display:block}
-.scores{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.scores{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}
+@media (min-width:480px){.scores{grid-template-columns:repeat(4,1fr)}}
 .score{border:1px solid var(--line);border-radius:12px;padding:10px 8px;text-align:center}
 .score .k{font-size:13px;color:var(--dim)}
 .score .v{font-size:28px;font-weight:700;line-height:1.2;font-variant-numeric:tabular-nums}
@@ -129,6 +130,7 @@ input[type=range]{width:100%;margin:10px 0 2px;accent-color:var(--accent)}
     <ul class="tips">
       <li>선수 영상과 같은 방향(옆에서면 옆에서)으로 찍어 주세요. 방향이 다르면 점수가 낮게 나와요.</li>
       <li>머리부터 발끝까지 다 나오게, 사람이 화면에 크게 나오게 찍어 주세요.</li>
+      <li>공이 발에 가려지지 않게, 공도 화면에 잘 보이게 찍어 주세요.</li>
       <li>구간은 드리블 한 동작만, 8초 안으로 잡아 주세요.</li>
       <li>여러 사람이 나오면 '볼 사람 고르기'로 비교할 사람을 눌러 주세요.</li>
     </ul>
@@ -144,6 +146,7 @@ input[type=range]{width:100%;margin:10px 0 2px;accent-color:var(--accent)}
         <div class="score"><div class="k">정확도</div><div class="v" id="s-acc"></div><div class="s" id="s-acc-s"></div></div>
         <div class="score"><div class="k">속도</div><div class="v" id="s-spd"></div><div class="s" id="s-spd-s"></div></div>
         <div class="score"><div class="k">효율</div><div class="v" id="s-eff"></div><div class="s" id="s-eff-s"></div></div>
+        <div class="score"><div class="k">공 다루기</div><div class="v" id="s-ball"></div><div class="s" id="s-ball-s"></div></div>
       </div>
       <p class="note" id="r-note"></p>
     </section>
@@ -158,21 +161,23 @@ input[type=range]{width:100%;margin:10px 0 2px;accent-color:var(--accent)}
       <p class="hint">막대를 움직이면 두 영상이 같은 순간끼리 맞춰서 움직여요.</p>
       <div class="row seg"><button data-mode="over" class="on">겹쳐 보기</button><button data-mode="side">나란히 보기</button></div>
       <canvas id="cv" style="margin-top:10px"></canvas>
-      <div class="legend"><span><i style="background:var(--accent)"></i>나</span><span><i style="background:var(--pro)"></i>선수</span></div>
+      <div class="legend"><span><i style="background:var(--accent)"></i>나</span><span><i style="background:var(--pro)"></i>선수</span><span><i style="background:#fff;outline:1px solid var(--line)"></i>공 (동그라미)</span></div>
       <input type="range" id="slider" min="0" max="0" value="0">
       <div class="row" style="margin-top:0"><button id="play">재생</button><span class="pos" id="pos"></span></div>
       <div class="row"><button id="swap">선수 왼발·오른발 바꿔 맞추기</button></div>
       <p class="note" id="swap-note"></p>
     </section>
 
-    <p class="note" style="padding:0 2px">공은 아직 보지 않고 몸 움직임만 비교해요. 공을 얼마나 몸 가까이 두는지는 '장면 비교'에서 눈으로 확인해 주세요.</p>
+    <p class="note" style="padding:0 2px">공 터치 횟수는 공이 발에 닿은 뒤 움직임이 바뀌는 순간을 세는 것이라 한두 번 틀릴 수 있어요. 공이 발에 가려지면 덜 정확해요.</p>
   </div>
 </div>
 
 <script type="module">
 const LIB = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0';
 const MODEL_URL = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task';
+const BALL_URL = 'https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/float16/1/efficientdet_lite0.tflite';
 const MAX_SEC = 8;
+const CROP = 320;   // 발 주변을 잘라 이 크기로 키워서 공을 찾는다 (멀리 찍힌 작은 공도 찾게)
 
 const $ = s => document.querySelector(s);
 const clips = {
@@ -238,15 +243,22 @@ document.querySelectorAll('.vbox .pick').forEach(p => p.addEventListener('click'
 }));
 
 /* ---------- 관절 찾기 ---------- */
-let vision = null, modelBuf = null, PL = null;
+let vision = null, modelBuf = null, ballBuf = null, PL = null, OD = null;
 async function prepare(onMsg) {
   if (!PL) {
     onMsg('처음 한 번은 준비에 시간이 걸려요');
     const m = await import(LIB + '/vision_bundle.mjs');
-    PL = m.PoseLandmarker;
+    PL = m.PoseLandmarker; OD = m.ObjectDetector;
     vision = await m.FilesetResolver.forVisionTasks(LIB + '/wasm');
   }
   if (!modelBuf) modelBuf = new Uint8Array(await (await fetch(MODEL_URL)).arrayBuffer());
+  if (!ballBuf) ballBuf = new Uint8Array(await (await fetch(BALL_URL)).arrayBuffer());
+}
+async function makeDetector() {
+  const opt = d => ({ baseOptions: { modelAssetBuffer: ballBuf, delegate: d }, runningMode: 'IMAGE',
+    scoreThreshold: 0.15, maxResults: 4, categoryAllowlist: ['sports ball'] });
+  try { return await OD.createFromOptions(vision, opt('GPU')); }
+  catch (e) { return await OD.createFromOptions(vision, opt('CPU')); }
 }
 async function makeLandmarker() {
   const opt = d => ({ baseOptions: { modelAssetBuffer: modelBuf, delegate: d }, runningMode: 'VIDEO', numPoses: 3,
@@ -362,8 +374,155 @@ function fillGaps(arr) { // 사람을 못 찾은 장면은 앞뒤 장면 사이 
 }
 function smooth(a, w = 1) { return a.map((_, i) => mean(a.slice(Math.max(0, i - w), i + w + 1))); }
 
+/* ---------- 공 찾기 ---------- */
+const footPt = (p, s) => s ? mid(p, 28, 32) : mid(p, 27, 31);   // 0 = 왼발, 1 = 오른발 (발목과 발끝 사이)
+// 공 모양 기억하기: 공 둘레를 12x12 회색 점으로 뽑아 평균을 빼고 크기를 1로 맞춘다
+const TS = 12;
+function patch(img, cx, cy, r) {
+  const out = new Float32Array(TS * TS), W = img.width, H = img.height, d = img.data;
+  let m = 0;
+  for (let y = 0; y < TS; y++) for (let x = 0; x < TS; x++) {
+    const px = Math.round(cx + (x / (TS - 1) - 0.5) * 2.4 * r), py = Math.round(cy + (y / (TS - 1) - 0.5) * 2.4 * r);
+    if (px < 0 || py < 0 || px >= W || py >= H) return null;
+    const i = (py * W + px) * 4, v = d[i] * 0.3 + d[i + 1] * 0.59 + d[i + 2] * 0.11;
+    out[y * TS + x] = v; m += v;
+  }
+  m /= TS * TS; let nn = 0;
+  for (let i = 0; i < out.length; i++) { out[i] -= m; nn += out[i] * out[i]; }
+  nn = Math.sqrt(nn); if (nn < 1e-3) return null;
+  for (let i = 0; i < out.length; i++) out[i] /= nn;
+  return out;
+}
+// 모델이 공을 놓친 장면: 예상 자리 근처에서 기억한 공 모양과 가장 닮은 곳을 찾는다
+function trackBall(img, tmpl, px, py, r, rad) {
+  const step = Math.max(1, r / 3);
+  let best = null;
+  for (let dy = -rad; dy <= rad; dy += step) for (let dx = -rad; dx <= rad; dx += step) {
+    const q = patch(img, px + dx, py + dy, r); if (!q) continue;
+    let sc = 0; for (let i = 0; i < q.length; i++) sc += q[i] * tmpl[i];
+    if (!best || sc > best.sc) best = { x: px + dx, y: py + dy, sc };
+  }
+  return best;
+}
+async function ballPass(c, onProg) {
+  const n = c.n, T = c.T, sel = c.sel;
+  const cv2 = document.createElement('canvas'); cv2.width = cv2.height = CROP;
+  const g = cv2.getContext('2d', { willReadFrequently: true });
+  const det = await makeDetector();
+  const ball = Array(n).fill(null);
+  // 사람을 못 찾은 장면은 가까운 장면의 발 자리를 쓴다
+  const centers = sel.map(p => p ? mid(p, 27, 28) : null);
+  for (let f = 0; f < n; f++) if (!centers[f]) { for (let d = 1; d < n; d++) { const q = centers[f - d] || centers[f + d]; if (q) { centers[f] = q; break; } } }
+  const S = clamp(T * 4.5, 120, Math.min(c.W, c.H));
+  let last = null, lastF = -99, vel = [0, 0], tmpl = null, tracked = 0;
+  try {
+    for (let f = 0; f < n; f++) {
+      if (!centers[f]) { onProg(f + 1, n); continue; }
+      await seek(c.v, c.start + f * c.dt);
+      const cx = centers[f][0], cy = centers[f][1] - S * 0.15;        // 발보다 조금 위까지 (뜬 공)
+      const x0 = cx - S / 2, y0 = cy - S / 2, k = CROP / S;
+      g.fillStyle = '#000'; g.fillRect(0, 0, CROP, CROP);
+      g.drawImage(c.v, x0, y0, S, S, 0, 0, CROP, CROP);
+      const r = det.detect(cv2);
+      const cands = (r.detections || []).filter(d => d.boundingBox).map(d => {
+        const b = d.boundingBox;
+        return { x: x0 + (b.originX + b.width / 2) / k, y: y0 + (b.originY + b.height / 2) / k, r: Math.max(b.width, b.height) / 2 / k, s: d.categories[0]?.score || 0 };
+      });
+      // 공 후보 중 진짜 공 하나: 크기가 공다운 것, 머리가 아닌 것, 앞 장면 공 자리(없으면 발)에 가까운 것
+      const p = sel[f], feet = centers[f], near = b => dist([b.x, b.y], feet) < T * 2.5;   // 드리블하는 공은 발 가까이 있다 (훈련장의 다른 공 빼기)
+      const recent = last && f - lastF <= 8 && near(last);
+      const pred = recent ? [last.x + vel[0] * (f - lastF), last.y + vel[1] * (f - lastF)] : null;
+      const ok = cands.filter(b => b.r > T * 0.06 && b.r < T * 0.6 && near(b) && !(p && dist([b.x, b.y], p[0]) < T * 0.45));
+      const ref = pred || feet;
+      const score = b => b.s - dist([b.x, b.y], ref) / T * 0.35 - dist([b.x, b.y], feet) / T * 0.15;
+      let pick = ok.sort((a, z) => score(z) - score(a))[0] || null;
+      if (pick && recent && dist([pick.x, pick.y], pred) > T * 2.5) pick = null;   // 갑자기 멀리 튄 것은 다른 공
+      let img = null;
+      if (pick) {
+        tracked = 0;
+        if (pick.s >= 0.25) { img = g.getImageData(0, 0, CROP, CROP); tmpl = patch(img, (pick.x - x0) * k, (pick.y - y0) * k, pick.r * k) || tmpl; }
+      } else if (tmpl && recent && tracked < 8) {
+        img = img || g.getImageData(0, 0, CROP, CROP);
+        const rr = last.r * k;
+        const m = trackBall(img, tmpl, (pred[0] - x0) * k, (pred[1] - y0) * k, rr, Math.max(rr * 2.5, T * k * 0.6));
+        if (m && m.sc > 0.75 && near({ x: x0 + m.x / k, y: y0 + m.y / k })) { pick = { x: x0 + m.x / k, y: y0 + m.y / k, r: last.r, s: 0, track: true }; tracked++; }
+      }
+      if (pick) {
+        if (last && f - lastF <= 8) vel = [(pick.x - last.x) / (f - lastF), (pick.y - last.y) / (f - lastF)];
+        else vel = [0, 0];
+        ball[f] = pick; last = pick; lastF = f;
+      }
+      onProg(f + 1, n);
+    }
+  } finally { det.close(); }
+  finishBall(c, ball);
+}
+function finishBall(c, ball) {
+  const n = c.n;
+  c.ballFound = ball.filter(Boolean).length / n;
+  // 짧게 놓친 장면(0.25초까지)은 앞뒤 사이로 채운다
+  const gap = Math.max(2, Math.round(0.25 / c.dt));
+  let prev = -1;
+  for (let f = 0; f < n; f++) {
+    if (!ball[f]) continue;
+    if (prev >= 0 && f - prev > 1 && f - prev <= gap) for (let k = prev + 1; k < f; k++) {
+      const t = (k - prev) / (f - prev), a = ball[prev], b = ball[f];
+      ball[k] = { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, r: a.r + (b.r - a.r) * t, s: 0, fill: true };
+    }
+    prev = f;
+  }
+  c.ball = ball;
+  c.ballOK = c.ballFound >= 0.35;
+  ballStats(c);
+}
+function ballStats(c) {
+  const n = c.n, T = c.T;
+  c.bd = Array(n).fill(NaN); c.touches = [];
+  if (!c.ballOK) return;
+  const nearFoot = Array(n).fill(-1);
+  // 사람을 놓친 장면은 앞뒤 장면 사이로 발 자리를 잇는다 (공을 차는 순간에 자주 놓친다)
+  const feet = [0, 1].map(s => [0, 1].map(ax => fillGaps(c.sel.map(p => p ? footPt(p, s)[ax] : NaN))));
+  for (let f = 0; f < n; f++) {
+    const b = c.ball[f];
+    if (!b || !isFinite(feet[0][0][f])) continue;
+    const d = [0, 1].map(s => dist([b.x, b.y], [feet[s][0][f], feet[s][1][f]]));
+    nearFoot[f] = d[0] <= d[1] ? 0 : 1;
+    c.bd[f] = Math.max(0, Math.min(...d) - b.r) / T;            // 발에서 공 가장자리까지, 몸통 길이 단위
+  }
+  // 터치: 공이 발로 다가와 아주 가까워졌다가(0.3 몸통 안) 다시 멀어지거나 발·다리에 가려 사라진 순간.
+  // 공이 발 옆에 가만히 있으면 다가오고 멀어지는 게 없어서 세지 않는다.
+  const w = Math.max(1, Math.round(0.07 / c.dt)), W2 = Math.max(2, Math.round(0.3 / c.dt));
+  const rise = (f, step) => {
+    if (!isFinite(c.bd[f + step])) return 'gone';
+    let mx = -1;
+    for (let k = 1; k <= W2; k++) { const v = c.bd[f + step * k]; if (isFinite(v)) mx = Math.max(mx, v); }
+    return mx - c.bd[f] >= 0.15;
+  };
+  let lastT = -1e9;
+  for (let f = 1; f < n - 1; f++) {
+    const d = c.bd[f];
+    if (!(d < 0.3)) continue;
+    let isMin = true;
+    for (let k = 1; k <= w; k++) if (c.bd[f - k] < d || c.bd[f + k] < d) isMin = false;
+    if (!isMin) continue;
+    const L = rise(f, -1), Rr = rise(f, 1);
+    if (!L || !Rr || (L === 'gone' && Rr === 'gone')) continue;
+    const t = f * c.dt;
+    if (t - lastT < 0.2) continue;
+    c.touches.push({ f, foot: nearFoot[f] }); lastT = t;
+  }
+  c.ballDist = mean(c.bd);
+}
+
 function build(c, raw) {
   const sel = selectPerson(c, raw);
+  // 잘못 잡힌 장면은 버린다: 어깨가 엉덩이보다 아래거나, 몸통 길이가 갑자기 반이 되거나 두 배가 된 장면 (뒤돌아설 때 자주 생김)
+  const T0 = median(sel.map(p => p ? torso(p) : NaN));
+  for (let f = 0; f < sel.length; f++) {
+    const p = sel[f]; if (!p) continue;
+    const up = mid(p, 23, 24)[1] - mid(p, 11, 12)[1], t = torso(p);
+    if (up < T0 * 0.3 || t < T0 * 0.5 || t > T0 * 1.8) sel[f] = null;
+  }
   const found = sel.filter(Boolean).length;
   if (found < c.n * 0.6) throw new Error(`${c.name === '선수' ? '선수' : '내'} 영상에서 사람을 찾지 못한 장면이 많아요 (${Math.round(found / c.n * 100)}%만 찾음). 사람이 크게 나오는 영상을 쓰거나 '볼 사람 고르기'로 눌러 주세요.`);
   const legVis = mean(sel.filter(Boolean).map(p => mean([25, 26, 27, 28].map(i => p[i][2]))));
@@ -483,10 +642,24 @@ function compare(forceSwap) {
     const extra = slowest.r > totalR * 1.25 ? ` 특히 ${PHASE[slowest.q]}에서 느려져요.` : '';
     add((totalR - 1) / 0.2, '같은 동작에 시간이 더 걸려요', `선수는 ${proDur.toFixed(1)}초, 나는 ${meDur.toFixed(1)}초 걸렸어요.${extra} 동작이 정확해진 뒤에 조금씩 빠르게 해 보세요.`, slowest.r > totalR * 1.25 ? slowest.k : -1);
   }
+  // 공
+  const ballOK = P.ballOK && M.ballOK;
+  let ballScore = null, distR = NaN;
+  if (ballOK) {
+    distR = (M.ballDist + 0.05) / (P.ballDist + 0.05);         // 0 에 가까운 값끼리 나눠서 튀지 않게
+    ballScore = Math.round(clamp(100 / distR, 0, 100));
+    const bdiff = along((i, j) => M.bd[j] - P.bd[i]);
+    if (distR >= 1.3) add((distR - 1) / 0.3, '공을 몸 가까이 두세요', `공이 선수보다 발에서 ${distR.toFixed(1)}배 멀리 떨어져요. 터치를 작게 해서 공이 발 가까이 붙어 있게 해 보세요.`, peak(bdiff.map(x => isFinite(x) ? x : 0), 1));
+    const pt = P.touches.length, mt = M.touches.length;
+    if (pt - mt >= 2) add((pt - mt) / 2, '공을 더 자주 만지세요', `선수는 이 동작에서 공을 ${pt}번, 나는 ${mt}번 만졌어요. 작게 자주 만지면 공이 덜 멀어져요.`, -1);
+    const both = c => { const l = c.touches.filter(x => x.foot === 0).length, r = c.touches.length - l; return l > 0 && r > 0; };
+    if (both(P) && !both(M) && mt >= 2) add(1.05, '양발을 다 써 보세요', `선수는 이 동작에서 양발로 공을 만지는데, 나는 한 발로만 만졌어요.`, -1);
+  }
   fixes.sort((a, b) => b.sev - a.sev);
 
-  R = { path, costs, acc, spd, eff, bobR, footR, proDur, meDur, fixes: fixes.slice(0, 4), avg: res.avg };
-  window.__result = { acc, spd, eff, bobR, footR, avg: res.avg, swapped, fixes: R.fixes.map(f => f.title), proDir: P.dir, meDir: M.dir };
+  R = { path, costs, acc, spd, eff, bobR, footR, proDur, meDur, fixes: fixes.slice(0, 4), avg: res.avg, ballOK, ballScore, distR };
+  window.__result = { acc, spd, eff, bobR, footR, avg: res.avg, swapped, fixes: R.fixes.map(f => f.title), proDir: P.dir, meDir: M.dir,
+    ball: { score: ballScore, distR, proFound: P.ballFound, meFound: M.ballFound, proTouch: P.touches.map(x => x.f), meTouch: M.touches.map(x => x.f), proDist: P.ballDist, meDist: M.ballDist } };
 }
 
 function renderResult() {
@@ -497,10 +670,18 @@ function renderResult() {
   $('#s-spd-s').textContent = `선수 ${R.proDur.toFixed(1)}초 · 나 ${R.meDur.toFixed(1)}초`;
   $('#s-eff').textContent = R.eff;
   $('#s-eff-s').textContent = R.bobR <= 1.1 ? '선수만큼 안정' : `흔들림 ${R.bobR.toFixed(1)}배`;
+  if (R.ballOK) {
+    $('#s-ball').textContent = R.ballScore;
+    $('#s-ball-s').textContent = `터치 선수 ${P.touches.length}번 · 나 ${M.touches.length}번`;
+  } else {
+    $('#s-ball').textContent = '-';
+    $('#s-ball-s').textContent = `${!P.ballOK ? '선수' : '내'} 영상에서 공을 못 찾았어요`;
+  }
   const notes = [];
   if (R.acc < 50) notes.push('같은 동작인지, 찍은 방향이 같은지 확인해 주세요. 방향이 다르면 점수가 낮게 나와요.');
   if (P.legWarn || M.legWarn) notes.push(`${P.legWarn ? '선수' : '내'} 영상에서 다리가 잘 안 보여요. 무릎·발 쪽 결과는 덜 정확해요.`);
-  notes.push('정확도는 같은 순간의 몸 모양, 속도는 동작에 걸린 시간, 효율은 몸이 위아래로 덜 흔들리는 정도예요.');
+  notes.push('정확도는 같은 순간의 몸 모양, 속도는 동작에 걸린 시간, 효율은 몸이 위아래로 덜 흔들리는 정도, 공 다루기는 공을 발 가까이 두는 정도예요.');
+  if (!R.ballOK) notes.push('공이 잘 보이게 찍으면 공 다루기도 볼 수 있어요.');
   $('#r-note').textContent = notes.join(' ');
   $('#fixes').innerHTML = R.fixes.length ? R.fixes.map((f, n) => `<div class="fix"><b>${f.title}</b><p>${f.body}</p>${f.k >= 0 ? `<div class="row" style="margin-top:0"><button data-k="${f.k}">그 장면 보기</button><span class="where">${f.where}</span></div>` : ''}</div>`).join('')
     : '<div class="fix"><b>선수와 거의 비슷해요</b><p>몸 모양과 빠르기가 선수와 가까워요. 같은 자세를 지키면서 조금씩 빠르게 해 보세요.</p></div>';
@@ -532,6 +713,21 @@ function drawSkel(pts, map, color, width) {
   for (const [a, b] of BONES) { const A = map(pts[a]), B = map(pts[b]); ctx.beginPath(); ctx.moveTo(A[0], A[1]); ctx.lineTo(B[0], B[1]); ctx.stroke(); }
   const n = map(pts[0]); ctx.beginPath(); ctx.arc(n[0], n[1], width * 1.6, 0, Math.PI * 2); ctx.fill();
 }
+function drawBall(b, map, scale, color, width) {
+  if (!b) return;
+  const c = map([b.x, b.y]);
+  ctx.strokeStyle = color; ctx.lineWidth = width; ctx.setLineDash(b.fill ? [width * 1.5, width * 1.5] : []);
+  ctx.beginPath(); ctx.arc(c[0], c[1], Math.max(b.r * scale, width * 3), 0, Math.PI * 2); ctx.stroke();
+  ctx.setLineDash([]);
+}
+const isTouch = (c, f) => c.ballOK && c.touches.some(t => Math.abs(t.f - f) <= 1);
+function tag(text, x, y, color) {
+  const fs = Math.max(12, cv.width / 30);
+  ctx.font = `600 ${fs}px system-ui, sans-serif`;
+  const w = ctx.measureText(text).width + fs;
+  ctx.fillStyle = color; ctx.fillRect(x, y, w, fs * 1.6);
+  ctx.fillStyle = '#000'; ctx.fillText(text, x + fs / 2, y + fs * 1.15);
+}
 function draw(k) {
   const P = clips.pro, M = clips.me, [i, j] = R.path[k];
   const W = cv.width, H = cv.height, lw = Math.max(2, W / 160);
@@ -547,15 +743,25 @@ function draw(k) {
       const mn = M.norm[j], mh = mid(mn, 23, 24), ph = mid(pp, 23, 24), sc = M.T / P.T;
       const ghost = pp.map(q => { const x = mh[0] + (q[0] - ph[0]) * sc, y = mh[1] + (q[1] - ph[1]) * sc; return [M.dir > 0 ? x : M.W - x, y]; });
       drawSkel(ghost, toScr, proC, lw);
+      const pb = P.ballOK && P.ball[i];
+      if (pb) { const x = mh[0] + ((P.dir > 0 ? pb.x : P.W - pb.x) - ph[0]) * sc, y = mh[1] + (pb.y - ph[1]) * sc;
+        drawBall({ x: M.dir > 0 ? x : M.W - x, y, r: pb.r * sc, fill: pb.fill }, toScr, f.s, proC, lw); }
     }
     drawSkel(mp, toScr, meC, lw);
+    if (M.ballOK) drawBall(M.ball[j], toScr, f.s, '#fff', lw);
+    let ty = lw * 3;
+    if (isTouch(P, i)) { tag('선수 터치', lw * 3, ty, proC); ty += Math.max(12, W / 30) * 1.9; }
+    if (isTouch(M, j)) tag('내 터치', lw * 3, ty, meC);
   } else {
     const side = M.H > M.W && P.H > P.W;
     const boxes = side ? [[0, 0, W / 2, H], [W / 2, 0, W / 2, H]] : [[0, 0, W, H / 2], [0, H / 2, W, H / 2]];
     [[P, i, proC], [M, j, meC]].forEach(([c, idx, col], n) => {
       const f = fit(c.W, c.H, ...boxes[n]);
       ctx.drawImage(c.v, f.ox, f.oy, c.W * f.s, c.H * f.s);
-      drawSkel(c.sel[idx], q => [f.ox + q[0] * f.s, f.oy + q[1] * f.s], col, lw * (side ? 0.7 : 1));
+      const map = q => [f.ox + q[0] * f.s, f.oy + q[1] * f.s];
+      drawSkel(c.sel[idx], map, col, lw * (side ? 0.7 : 1));
+      if (c.ballOK) drawBall(c.ball[idx], map, f.s, '#fff', lw * (side ? 0.7 : 1));
+      if (isTouch(c, idx)) tag('터치', boxes[n][0] + lw * 3, boxes[n][1] + lw * 3, col);
     });
   }
   $('#pos').textContent = `동작 ${Math.round(k / Math.max(1, R.path.length - 1) * 100)}% · 선수 ${(i * P.dt).toFixed(2)}초 · 나 ${(j * M.dt).toFixed(2)}초`;
@@ -611,8 +817,9 @@ $('#go').addEventListener('click', async () => {
     const steps = [['pro', '선수 영상'], ['me', '내 영상']];
     for (let s = 0; s < 2; s++) {
       const [k, label] = steps[s], c = clips[k];
-      const raw = await detectClip(c, (i, n) => { t.textContent = `${label}에서 몸 자리 찾는 중 ${i}/${n}`; bar.style.width = ((s + i / n) / 2 * 100) + '%'; });
+      const raw = await detectClip(c, (i, n) => { t.textContent = `${label}에서 몸 자리 찾는 중 ${i}/${n}`; bar.style.width = ((s + 0.6 * i / n) / 2 * 100) + '%'; });
       build(c, raw);
+      await ballPass(c, (i, n) => { t.textContent = `${label}에서 공 찾는 중 ${i}/${n}`; bar.style.width = ((s + 0.6 + 0.4 * i / n) / 2 * 100) + '%'; });
     }
     t.textContent = '맞춰 보는 중'; await new Promise(r => setTimeout(r, 20));
     compare();
